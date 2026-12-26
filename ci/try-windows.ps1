@@ -13,7 +13,8 @@ function Save-Screen([string]$Name) {
 function Test-Point([string]$What, [bool]$Ok) { if ($Ok) { "ok    $What" } else { "FAIL  $What"; $script:bad++ } }
 function Get-Titles { Get-Process | Where-Object MainWindowTitle | ForEach-Object { "      window: $($_.MainWindowTitle) ($($_.ProcessName).exe, $($_.MainModule.FileVersionInfo.FileDescription))" } }
 $old = 'rustdesk|cortendesk'
-Get-Process | Where-Object MainWindowTitle | ForEach-Object { try { [void]$_.CloseMainWindow() } catch {} }
+# Minimize only: one of these windows is the cloud computer's own runner.
+(New-Object -ComObject Shell.Application).MinimizeAll()
 
 '== double click on the installer'
 $here = "$env:TEMP\Soni-Desktop-Windows-install.exe"; Copy-Item $Installer $here
