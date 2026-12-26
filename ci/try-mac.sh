@@ -24,8 +24,10 @@ pgrep -x "$name" >/dev/null; point $? "the app runs ($name)"
 lsappinfo list | grep -i soni | head -3
 osascript -e 'tell application "System Events" to get {name, displayed name} of (every process whose background only is false)' 2>&1 | head -2
 "$app/Contents/MacOS/$name" --get-id | grep -Eq '^[0-9]{6,}$'; point $? 'the computer has an ID'
-logs=$(find ~/Library/Logs -ipath '*soni*' -name '*.log' 2>/dev/null)
-[ -n "$logs" ] && grep -hq 'id\.sonidesktop\.com' $logs; point $? 'signed on to the Soni ID server'
+# The server answers a sign-on with a keep_alive time. Only that answer counts as proof.
+for n in $(seq 1 90); do logs=$(find ~/Library/Logs -ipath '*soni*' -name '*.log' 2>/dev/null); [ -n "$logs" ] && grep -hqE 'keep_alive: [0-9]+ms' $logs && break; sleep 1; done
+[ -n "$logs" ] && grep -hE 'rendezvous_mediator|ERROR|WARN' $logs | head -20 | sed 's/^/      log: /'
+[ -n "$logs" ] && grep -hqE 'keep_alive: [0-9]+ms' $logs; point $? 'signed on to the Soni ID server'
 echo "      other servers in the log: $(grep -hoE '[a-z0-9.-]+\.rustdesk\.com' $logs 2>/dev/null | sort -u | tr '\n' ' ')"
 
 echo '== old name'

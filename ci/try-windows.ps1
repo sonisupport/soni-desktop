@@ -39,13 +39,17 @@ Test-Point 'shortcuts exist' ([bool]$links)
 Test-Point 'sonidesktop:// links open the app' ("$((Get-ItemProperty 'Registry::HKEY_CLASSES_ROOT\sonidesktop\shell\open\command' -ErrorAction SilentlyContinue).'(default)')" -match 'SoniDesktop')
 
 '== open'
+function Get-Log { (Get-ChildItem "$env:APPDATA\SoniDesktop\log", "$env:WINDIR\ServiceProfiles\LocalService\AppData\Roaming\SoniDesktop\log", "$env:WINDIR\System32\config\systemprofile\AppData\Roaming\SoniDesktop\log" -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName -Raw }) -join "`n" }
 Start-Process $exe; Start-Sleep 15; Save-Screen 'win-2-main-window'; Get-Titles
+# The server answers a sign-on with a keep_alive time. Only that answer counts as proof.
+for ($n = 0; $n -lt 90 -and (Get-Log) -notmatch 'keep_alive: \d+ms'; $n++) { Start-Sleep 1 }
+"      answer from the ID server after $(15 + $n) seconds"; Start-Sleep 5; Save-Screen 'win-3-main-window-later'
+foreach ($p in 21115, 21116, 21117) { $c = New-Object Net.Sockets.TcpClient; $r = try { $c.ConnectAsync('id.sonidesktop.com', $p).Wait(5000) } catch { $false }; "      port $p reachable: $r"; $c.Dispose() }
 $ids = (Get-Process sonidesktop -ErrorAction SilentlyContinue).Id
 Test-Point 'main window opens' ([bool](Get-Process sonidesktop -ErrorAction SilentlyContinue | Where-Object MainWindowTitle))
 $id = (& $exe --get-id | Out-String).Trim(); Test-Point 'the computer has an ID' ($id -match '^\d{6,}$')
-$log = Get-ChildItem "$env:APPDATA\SoniDesktop\log", "$env:WINDIR\ServiceProfiles\LocalService\AppData\Roaming\SoniDesktop\log" -Recurse -Filter *.log -ErrorAction SilentlyContinue
-$text = ($log | ForEach-Object { Get-Content $_.FullName -Raw }) -join "`n"
-Test-Point 'signed on to the Soni ID server' ($text -match 'id\.sonidesktop\.com')
+$text = Get-Log; $text -split "`n" | Where-Object { $_ -match 'rendezvous_mediator|ERROR|WARN' } | Select-Object -First 40 | ForEach-Object { "      log: $($_.Trim())" }
+Test-Point 'signed on to the Soni ID server' ($text -match 'keep_alive: \d+ms')
 "      other servers in the log: $(([regex]::Matches($text, '[a-z0-9.-]+\.rustdesk\.com') | ForEach-Object Value | Sort-Object -Unique) -join ', ')"
 
 '== old name'
