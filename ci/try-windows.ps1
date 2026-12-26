@@ -12,7 +12,10 @@ function Save-Screen([string]$Name) {
 }
 function Test-Point([string]$What, [bool]$Ok) { if ($Ok) { "ok    $What" } else { "FAIL  $What"; $script:bad++ } }
 function Get-Titles { Get-Process | Where-Object MainWindowTitle | ForEach-Object { "      window: $($_.MainWindowTitle) ($($_.ProcessName).exe, $($_.MainModule.FileVersionInfo.FileDescription))" } }
-$old = 'rustdesk|cortendesk'
+# The names to look for come from versions.env.
+$names = foreach ($line in Get-Content "$PSScriptRoot\versions.env") { if ($line -match '^(UPSTREAM|PANEL)_NAME=(\w+)$') { $Matches[2].ToLower() } }
+if (@($names).Count -ne 2) { throw 'versions.env has no names' }
+$old = $names -join '|'
 # Minimize only: one of these windows is the cloud computer's own runner.
 (New-Object -ComObject Shell.Application).MinimizeAll()
 
@@ -54,13 +57,13 @@ Test-Point 'main window opens' ([bool](Get-Process sonidesktop -ErrorAction Sile
 $id = (& $exe --get-id | Out-String).Trim(); Test-Point 'the computer has an ID' ($id -match '^\d{6,}$')
 $text = Get-Log; $text -split "`n" | Where-Object { $_ -match 'rendezvous_mediator|ERROR|WARN' } | Select-Object -First 40 | ForEach-Object { "      log: $($_.Trim())" }
 if ($open) { Test-Point 'signed on to the Soni ID server' ($text -match $proof) } else { 'skip  sign-on, this computer cannot reach the server' }
-"      other servers in the log: $(([regex]::Matches($text, '[a-z0-9.-]+\.rustdesk\.com') | ForEach-Object Value | Sort-Object -Unique) -join ', ')"
+"      other servers in the log: $(([regex]::Matches($text, "[a-z0-9.-]+\.$($names[0])\.com") | ForEach-Object Value | Sort-Object -Unique) -join ', ')"
 
 '== old name'
 $files = Get-ChildItem $dir, "$env:APPDATA\SoniDesktop", "$env:LOCALAPPDATA\sonidesktop", "$env:ProgramData", "$env:TEMP" -Recurse -Force -ErrorAction SilentlyContinue | Where-Object Name -match $old
 $files | Select-Object -First 10 | ForEach-Object { "      file: $($_.FullName)" }
 Test-Point 'no file with the old name' (-not $files)
-$keys = foreach ($r in 'HKLM\Software', 'HKLM\System\CurrentControlSet\Services', 'HKCU\Software') { foreach ($w in 'rustdesk', 'cortendesk') { reg query $r /s /f $w 2>$null | Where-Object { $_ -match $old } } }
+$keys = foreach ($r in 'HKLM\Software', 'HKLM\System\CurrentControlSet\Services', 'HKCU\Software') { foreach ($w in $names) { reg query $r /s /f $w 2>$null | Where-Object { $_ -match $old } } }
 $keys | Select-Object -First 10 | ForEach-Object { "      registry: $_" }
 Test-Point 'no registry entry with the old name' (-not $keys)
 $tasks = netsh advfirewall firewall show rule name=all | Where-Object { $_ -match "soni|$old" } | Sort-Object -Unique

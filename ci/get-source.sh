@@ -21,7 +21,7 @@ git config --global core.autocrlf false
 git config --global core.eol lf
 git config --global core.longpaths true
 git clone -q --depth 1 --branch "$UPSTREAM_TAG" --recurse-submodules --shallow-submodules \
-  https://github.com/rustdesk/rustdesk "$target"
+  "$UPSTREAM_REPO" "$target"
 [ "$(git -C "$target" rev-parse HEAD)" = "$UPSTREAM_COMMIT" ] || { echo "unexpected source version" >&2; exit 1; }
 
 if [ "$variant" = "3.44" ]; then

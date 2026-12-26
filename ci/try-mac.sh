@@ -3,6 +3,7 @@
 # Usage: try-mac.sh <disk image> <folder for pictures>
 set -uo pipefail
 [ -n "${GITHUB_ACTIONS:-}" ] || { echo 'Only for a throwaway cloud computer.'; exit 1; }
+. "$(dirname "$0")/versions.env"; old=$(tr 'A-Z' 'a-z' <<<"$UPSTREAM_NAME")
 bad=0; dmg=$1; out=$2; mkdir -p "$out"
 point() { if [ "$1" = 0 ]; then echo "ok    $2"; else echo "FAIL  $2"; bad=$((bad + 1)); fi; }
 app=/Applications/SoniDesktop.app
@@ -28,9 +29,9 @@ osascript -e 'tell application "System Events" to get {name, displayed name} of 
 for n in $(seq 1 90); do logs=$(find ~/Library/Logs -ipath '*soni*' -name '*.log' 2>/dev/null); [ -n "$logs" ] && grep -hqE 'Latency of [a-z0-9.-]+:[0-9]+: |request_pk received|keep_alive: [0-9]+ms' $logs && break; sleep 1; done
 [ -n "$logs" ] && grep -hE 'rendezvous_mediator|ERROR|WARN' $logs | head -20 | sed 's/^/      log: /'
 [ -n "$logs" ] && grep -hqE 'Latency of [a-z0-9.-]+:[0-9]+: |request_pk received|keep_alive: [0-9]+ms' $logs; point $? 'signed on to the Soni ID server'
-echo "      other servers in the log: $(grep -hoE '[a-z0-9.-]+\.rustdesk\.com' $logs 2>/dev/null | sort -u | tr '\n' ' ')"
+echo "      other servers in the log: $(grep -hoE "[a-z0-9.-]+\.$old\.com" $logs 2>/dev/null | sort -u | tr '\n' ' ')"
 
 echo '== old name'
-hits=$(find "$app" ~/Library /Library -iname '*rustdesk*' -not -path '*/Caches/Homebrew/*' 2>/dev/null | head); [ -z "$hits" ]; point $? 'no file with the old name'; [ -n "$hits" ] && echo "$hits"
+hits=$(find "$app" ~/Library /Library -iname "*$old*" -not -path '*/Caches/Homebrew/*' 2>/dev/null | head); [ -z "$hits" ]; point $? 'no file with the old name'; [ -n "$hits" ] && echo "$hits"
 osascript -e "quit app \"$app\"" 2>/dev/null; sleep 2; pkill -x "$name"; rm -rf "$app"; hdiutil detach "$m" >/dev/null 2>&1
 echo "$bad problems"; [ $bad = 0 ]

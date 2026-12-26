@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs in ubuntu:18.04, so that the package also works on older Linux computers.
-# Builds the app and the .deb package. Result: /out.
+# Builds the app and the .deb package. Result: /out. See 1-prepare.sh for the start command.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 LOG=/work/log; mkdir -p $LOG
@@ -38,15 +38,18 @@ cd /work/src
 export VCPKG_ROOT=/opt/artifacts/vcpkg DRMTAP_PREBUILT_DIR=/work/src/third_party/libdrmtap/build-pkg
 export CARGO_HOME=/opt/artifacts/cargo-home CARGO_INCREMENTAL=0
 sed -i 's/\["cdylib", "staticlib", "rlib"\]/["cdylib"]/g' Cargo.toml
+cargo fetch --locked >$LOG/cargo-fetch.log 2>&1
+python3 -I /kit/brand/apply-plugins.py --cargo
 cargo build --locked --lib --features hwcodec,flutter,unix-file-copy-paste,drm,drm-wake --release >$LOG/cargo.log 2>&1
 
 say "app window"
 export PATH=/opt/flutter/bin:$PATH DEB_ARCH=amd64
 (cd flutter && flutter pub get --enforce-lockfile) >$LOG/flutter.log 2>&1
-python3 -I /brand/apply-plugins.py /work/src
+python3 -I /kit/brand/apply-plugins.py /work/src
 python3 ./build.py --flutter --skip-cargo >>$LOG/flutter.log 2>&1
 
 say "package"
 ls -l *.deb
+bash /kit/ci/check-name.sh flutter/build/linux/x64/release/bundle
 cp *.deb /out/
 say "done"

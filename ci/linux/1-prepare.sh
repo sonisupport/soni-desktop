@@ -1,7 +1,17 @@
 #!/bin/bash
 # Runs in ubuntu:22.04. Gets the source, puts our name on it, makes the bridge
 # files and builds the video libraries. Result: /work/src and /opt/artifacts.
+#
+# Start this script and 2-build.sh at the same time, with the same folders:
+#   v="-v $PWD:/kit:ro -v soni-work:/work -v soni-libs:/opt/artifacts -v $PWD/out:/out"
+#   docker run -d --env-file settings.env $v ubuntu:22.04 bash /kit/ci/linux/1-prepare.sh
+#   docker run -d $v ubuntu:18.04 bash /kit/ci/linux/2-build.sh
+# settings.env holds the four SONI_ settings from the README.
 set -euo pipefail
+. /kit/ci/versions.env
+RUST_VERSION=1.75.0
+BRIDGE_FLUTTER_VERSION=3.22.3
+VCPKG_COMMIT_ID=9e593bb18ea69cc5095e012465dcd675a822ed0d
 export DEBIAN_FRONTEND=noninteractive
 LOG=/work/log; mkdir -p $LOG
 rm -f /work/READY /work/FAILED
@@ -19,9 +29,9 @@ say "source"
 if [ ! -f /work/BRANDED ]; then
   rm -rf /work/src /work/bridge
   git clone -q --depth 1 --branch "$UPSTREAM_TAG" --recurse-submodules --shallow-submodules \
-    https://github.com/rustdesk/rustdesk /work/src 2>$LOG/clone.log
+    "$UPSTREAM_REPO" /work/src 2>$LOG/clone.log
   [ "$(git -C /work/src rev-parse HEAD)" = "$UPSTREAM_COMMIT" ]
-  python3 -I /brand/apply-brand.py /work/src | tee $LOG/brand.log
+  python3 -I /kit/brand/apply-brand.py /work/src | tee $LOG/brand.log
   touch /work/BRANDED
 fi
 
@@ -46,9 +56,8 @@ bridge() {
   (cd flutter && flutter pub get --enforce-lockfile)
   flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart \
     --c-output ./flutter/macos/Runner/bridge_generated.h
-  cp flutter/macos/Runner/bridge_generated.h flutter/ios/Runner/bridge_generated.h
   for x in src/bridge_generated.io.rs flutter/lib/generated_bridge.dart flutter/lib/generated_bridge.freezed.dart \
-    flutter/macos/Runner/bridge_generated.h flutter/ios/Runner/bridge_generated.h src/bridge_generated.rs; do
+    flutter/macos/Runner/bridge_generated.h src/bridge_generated.rs; do
     cp "$x" "/work/src/$x"
   done
 }

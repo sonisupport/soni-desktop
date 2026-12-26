@@ -2,8 +2,11 @@
 """Turn a clean checkout of the upstream 1.5.5 source into the Soni Desktop source.
 
 Usage: apply-brand.py <source folder>
+       apply-brand.py --text <folder>     only the names in the text files
 
 Run it once, on a clean checkout with submodules, before the bridge generation.
+The name of the base program is in ci/versions.env and nowhere else. In this
+script it is written as OldName, oldname and so on.
 Server settings come from the environment, so that they are not in this script:
   SONI_ID_SERVER, SONI_RELAY_SERVER, SONI_API_SERVER, SONI_SERVER_KEY
 The script stops when a patch point is not exactly as expected.
@@ -34,18 +37,44 @@ Complete source code: {SOURCE}
 
 '''
 
-SKIP = ('docs/', '.github/', 'flatpak/', 'appimage/', 'fastlane/', 'res/msi/',
-        'flutter/android/', 'flutter/ios/', 'res/vcpkg', 'res/fdroid')
-SKIP_NAME = re.compile(r'^(README|LICEN|CLAUDE|AGENTS|CODE_OF|CONTRIB|SECURITY)', re.I)
+# Parts of the base program that Soni Desktop does not build or need.
+UNUSED = (
+    'docs', 'flatpak', 'appimage', 'fastlane', 'README.md', 'AGENTS.md', 'GEMINI.md', '.gitmodules',
+    '.github/FUNDING.yml', '.github/ISSUE_TEMPLATE', '.github/actions', '.github/pull_request_template.md',
+    '.github/requirements', '.github/scripts', '.github/workflows',
+    'res/msi', 'res/fdroid', 'res/bump.sh',
+    'flutter/android', 'flutter/ios', 'flutter/build_android.sh', 'flutter/build_android_deps.sh',
+    'flutter/build_fdroid.sh', 'flutter/build_ios.sh', 'flutter/ios_arm64.sh', 'flutter/ios_x64.sh',
+    'flutter/ndk_arm.sh', 'flutter/ndk_arm64.sh', 'flutter/ndk_x64.sh', 'flutter/ndk_x86.sh',
+)
+# Not changed: library patches with the name of their author, version patches
+# with download addresses, and licence files.
+SKIP = re.compile(r'^res/vcpkg|^\.github/patches/.*\.diff$|(^|/)(LICEN[CS]E|COPYING)[^/]*$')
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def env(name):
     value = os.environ.get(name, '').strip()
+    versions = os.path.join(HERE, '..', 'ci', 'versions.env')
+    if not value and os.path.isfile(versions):
+        with open(versions, encoding='utf-8') as f:
+            value = dict(l.strip().split('=', 1) for l in f if '=' in l and l[0] != '#').get(name, '')
     if not value or '"' in value or '\\' in value:
         sys.exit(f'{name} is missing or not usable')
     return value
+
+
+OLD = env('UPSTREAM_NAME')
+FORMS = (('OldName', OLD), ('oldname', OLD.lower()), ('OLDNAME', OLD.upper()),
+         ('Oldname', OLD.capitalize()), ('oldName', OLD[0].lower() + OLD[1:]))
+
+
+def orig(text):
+    """Put in the name of the base program."""
+    for word, name in FORMS:
+        text = text.replace(word, name)
+    return text
 
 
 def tracked(root):
@@ -113,11 +142,11 @@ def specials(cfg):
     artifact = 'src/updater/artifact.rs'
     return [
         # --- what the app calls itself on screen
-        (common, '#[inline]\npub fn is_rustdesk() -> bool {',
+        (common, '#[inline]\npub fn is_oldname() -> bool {',
          '/// The name that people see. `get_app_name()` is for files, folders and services.\n'
          '#[inline]\npub fn get_display_name() -> String {\n    "' + NAME + '".to_owned()\n}\n\n'
-         '#[inline]\npub fn is_rustdesk() -> bool {', 1),
-        (common, 'pub fn is_custom_client() -> bool {\n    get_app_name() != "RustDesk"\n}',
+         '#[inline]\npub fn is_oldname() -> bool {', 1),
+        (common, 'pub fn is_custom_client() -> bool {\n    get_app_name() != "OldName"\n}',
          'pub fn is_custom_client() -> bool {\n    true\n}', 1),
         ('src/tray.rs', f'                {app},\n', f'                {disp},\n', 2),
         ('src/platform/delegate.rs', f'"Quit {{}}", {app}', f'"Quit {{}}", {disp}', 1),
@@ -132,9 +161,9 @@ def specials(cfg):
         ('src/flutter.rs', f'crate::platform::wide_string(&{app})',
          f'crate::platform::wide_string(&{disp})', 1),
         ('src/ui.rs', f'frame.set_title(&{app})', f'frame.set_title(&{disp})', 1),
-        ('src/auth_2fa.rs', 'const ISSUER: &str = "RustDesk";',
+        ('src/auth_2fa.rs', 'const ISSUER: &str = "OldName";',
          f'const ISSUER: &str = "{NAME}";', 1),
-        ('libs/base/src/platform/mod.rs', '            "RustDesk",\n',
+        ('libs/base/src/platform/mod.rs', '            "OldName",\n',
          f'            "{NAME}",\n', 1),
         ('flutter/lib/common.dart',
          'String getWindowName({WindowType? overrideType}) {\n'
@@ -150,43 +179,43 @@ def specials(cfg):
          "              : bind.mainGetAppNameSync(),",
          f"              ? '{NAME} Web Client V2 (Preview)'\n              : '{NAME}',", 1),
         ('flutter/lib/desktop/widgets/tabbar_widget.dart',
-         '                              "RustDesk",\n', f'                              "{NAME}",\n', 1),
+         '                              "OldName",\n', f'                              "{NAME}",\n', 1),
         ('flutter/lib/web/bridge.dart',
-         '    // is_custom_client() checks if app name is not "RustDesk"\n'
-         '    return mainGetAppNameSync(hint: hint) != "RustDesk";', '    return true;', 1),
-        ('flutter/linux/my_application.cc', '(header_bar, "rustdesk")', f'(header_bar, "{NAME}")', 1),
-        ('flutter/linux/my_application.cc', '(window, "rustdesk")', f'(window, "{NAME}")', 1),
+         '    // is_custom_client() checks if app name is not "OldName"\n'
+         '    return mainGetAppNameSync(hint: hint) != "OldName";', '    return true;', 1),
+        ('flutter/linux/my_application.cc', '(header_bar, "oldname")', f'(header_bar, "{NAME}")', 1),
+        ('flutter/linux/my_application.cc', '(window, "oldname")', f'(window, "{NAME}")', 1),
         ('flutter/linux/CMakeLists.txt', 'com.carriez.flutter_hbb', 'com.soniinteriors.sonidesktop', 1),
         ('flutter/macos/Runner/Configs/AppInfo.xcconfig', 'com.carriez.flutterHbb',
          'com.soniinteriors.sonidesktop', 1),
         ('flutter/macos/Runner/Info.plist', '\t<key>CFBundleName</key>\n',
          f'\t<key>CFBundleDisplayName</key>\n\t<string>{NAME}</string>\n\t<key>CFBundleName</key>\n', 1),
-        ('flutter/windows/runner/main.cpp', 'app_name = L"RustDesk";', f'app_name = L"{NAME}";', 1),
+        ('flutter/windows/runner/main.cpp', 'app_name = L"OldName";', f'app_name = L"{NAME}";', 1),
         ('flutter/windows/runner/Runner.rc', '"CompanyName", "Purslane Tech Pte. Ltd."',
          f'"CompanyName", "{MAKER}"', 1),
-        ('flutter/windows/runner/Runner.rc', '"FileDescription", "RustDesk Remote Desktop"',
+        ('flutter/windows/runner/Runner.rc', '"FileDescription", "OldName Remote Desktop"',
          f'"FileDescription", "{NAME}"', 1),
-        ('flutter/windows/runner/Runner.rc', '"ProductName", "RustDesk"',
+        ('flutter/windows/runner/Runner.rc', '"ProductName", "OldName"',
          f'"ProductName", "{NAME}"', 1),
         ('flutter/windows/runner/Runner.rc', 'All rights reserved."',
          f'All rights reserved. Modified by {MAKER}, 2026."', 1),
-        ('Cargo.toml', 'authors = ["rustdesk <info@rustdesk.com>"]',
+        ('Cargo.toml', 'authors = ["oldname <info@oldname.com>"]',
          f'authors = ["Purslane Tech Pte. Ltd.", "{MAKER}"]', 1),
-        ('Cargo.toml', '"RustDesk Remote Desktop"', f'"{NAME}"', 2),
-        ('Cargo.toml', 'ProductName = "RustDesk"', f'ProductName = "{NAME}"', 1),
+        ('Cargo.toml', '"OldName Remote Desktop"', f'"{NAME}"', 2),
+        ('Cargo.toml', 'ProductName = "OldName"', f'ProductName = "{NAME}"', 1),
         ('Cargo.toml', 'All rights reserved."', f'All rights reserved. Modified by {MAKER}, 2026."', 1),
-        ('libs/portable/Cargo.toml', '"RustDesk Remote Desktop"', f'"{NAME}"', 2),
-        ('libs/portable/Cargo.toml', 'ProductName = "RustDesk"', f'ProductName = "{NAME}"', 1),
+        ('libs/portable/Cargo.toml', '"OldName Remote Desktop"', f'"{NAME}"', 2),
+        ('libs/portable/Cargo.toml', 'ProductName = "OldName"', f'ProductName = "{NAME}"', 1),
         ('libs/portable/Cargo.toml', 'All rights reserved."',
          f'All rights reserved. Modified by {MAKER}, 2026."', 1),
         # The installer finds its files by this name. It has 8 letters upstream and more here.
         ('libs/portable/src/bin_reader.rs', 'const IDENTIFIER_LENGTH: usize = 8;',
          'const IDENTIFIER_LENGTH: usize = IDENTIFIER.len();', 1),
-        ('res/rustdesk.desktop', 'Name=RustDesk\n', f'Name={NAME}\n', 1),
-        ('res/rustdesk-link.desktop', 'Name=RustDesk\n', f'Name={NAME}\n', 1),
-        ('res/rustdesk.service', 'Description=RustDesk\n', f'Description={NAME}\n', 1),
-        ('build.py', 'Maintainer: rustdesk <info@rustdesk.com>', f'Maintainer: {MAKER}', 1),
-        ('build.py', 'Conflicts: rustdesk-unattended-wayland\nReplaces: rustdesk-unattended-wayland\n', '', 1),
+        ('res/oldname.desktop', 'Name=OldName\n', f'Name={NAME}\n', 1),
+        ('res/oldname-link.desktop', 'Name=OldName\n', f'Name={NAME}\n', 1),
+        ('res/oldname.service', 'Description=OldName\n', f'Description={NAME}\n', 1),
+        ('build.py', 'Maintainer: oldname <info@oldname.com>', f'Maintainer: {MAKER}', 1),
+        ('build.py', 'Conflicts: oldname-unattended-wayland\nReplaces: oldname-unattended-wayland\n', '', 1),
 
         # --- licence and notice of changes go into the Linux package
         ('build.py', "    system2('mkdir -p tmpdeb/DEBIAN')\n    generate_control_file(version)\n",
@@ -208,13 +237,13 @@ def specials(cfg):
         (win, 'let install_printer = options.contains("printer") && is_win_10_or_greater();',
          'let install_printer = false;', 1),
         (installp, "              Option(printer, label: 'Install {$appName} Printer'),\n", '', 1),
-        (installp, 'https://rustdesk.com/privacy.html',
+        (installp, 'https://oldname.com/privacy.html',
          'https://www.gnu.org/licenses/agpl-3.0.html', 2),
 
         # --- About page: keep the copyright and licence, say that this is a modified build
         (settingp,
          "              InkWell(\n                  onTap: () {\n"
-         "                    launchUrlString('https://rustdesk.com/privacy.html');\n"
+         "                    launchUrlString('https://oldname.com/privacy.html');\n"
          "                  },\n                  child: Text(\n"
          "                    translate('Privacy Statement'),\n"
          "                    style: linkStyle,\n"
@@ -244,7 +273,7 @@ def specials(cfg):
         (toolbar, "import 'package:url_launcher/url_launcher.dart';\n", '', 1),
         (toolbar,
          "const String kWaylandKeyboardIssueUrl =\n"
-         "    'https://github.com/rustdesk/rustdesk/issues/14586';\n", '', 1),
+         "    'https://github.com/oldname/oldname/issues/14586';\n", '', 1),
         (toolbar,
          "Future<bool> openWaylandKeyboardIssueUrl() {\n  return launchUrl(\n"
          "    Uri.parse(kWaylandKeyboardIssueUrl),\n"
@@ -258,20 +287,31 @@ def specials(cfg):
          '    const showAutoUpdate = false;', 1),
         (common, 'url.host_str() != Some("github.com")',
          'url.host_str() != Some("downloads.sonidesktop.com")', 1),
-        (artifact, '"https://github.com/rustdesk/rustdesk/releases/download/{release_id}/"',
-         f'"{DOWNLOADS}/rustdesk/rustdesk/releases/download/{{release_id}}/"', 1),
+        (artifact, '"https://github.com/oldname/oldname/releases/download/{release_id}/"',
+         f'"{DOWNLOADS}/oldname/oldname/releases/download/{{release_id}}/"', 1),
         (artifact, '!url.starts_with("https://github.com/")', f'!url.starts_with("{DOWNLOADS}/")', 1),
         (artifact, 'parsed.host_str() != Some("github.com")',
          'parsed.host_str() != Some("downloads.sonidesktop.com")', 1),
         ('flutter/lib/desktop/pages/desktop_home_page.dart',
-         'https://github.com/rustdesk/rustdesk/releases/tag/${bind.mainGetNewVersion()}', SITE, 1),
-        ('libs/hbb_common/src/lib.rs', 'https://api.rustdesk.com/version/latest', API + '/version/latest', 1),
+         'https://github.com/oldname/oldname/releases/tag/${bind.mainGetNewVersion()}', SITE, 1),
+        ('libs/hbb_common/src/lib.rs', 'https://api.oldname.com/version/latest', API + '/version/latest', 1),
 
         # --- servers
-        (common, '"https://admin.rustdesk.com".to_owned()', f'"{cfg["api"]}".to_owned()', 1),
-        (common, '    host == "rustdesk.com" || host.ends_with(".rustdesk.com")\n',
+        (common, '"https://admin.oldname.com".to_owned()', f'"{cfg["api"]}".to_owned()', 1),
+        (common, '    host == "oldname.com" || host.ends_with(".oldname.com")\n',
          '    // This build has no public server.\n    let _ = host;\n    false\n', 1),
-        (conf, '&["rs-ny.rustdesk.com"]', f'&["{cfg["id"]}"]', 1),
+        (common,
+         '        assert!(is_public("oldname.com/"));\n'
+         '        assert!(is_public("oldname.com:21117"));\n'
+         '        assert!(is_public("api.oldname.com:21117"));\n',
+         '        assert!(!is_public("oldname.com/"));\n'
+         '        assert!(!is_public("oldname.com:21117"));\n'
+         '        assert!(!is_public("api.oldname.com:21117"));\n', 1),
+        (common,
+         '        assert!(!should_use_tcp_proxy_for_api_url(\n'
+         '            "https://admin.oldname.com/api/login",\n'
+         '            "https://admin.oldname.com"\n        ));\n', '', 1),
+        (conf, '&["rs-ny.oldname.com"]', f'&["{cfg["id"]}"]', 1),
         (conf, 'pub const RS_PUB_KEY: &str = "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=";',
          f'pub const RS_PUB_KEY: &str = "{cfg["key"]}";', 1),
         (conf, 'pub static ref OVERWRITE_SETTINGS: RwLock<HashMap<String, String>> = Default::default();',
@@ -285,43 +325,111 @@ def specials(cfg):
 
 # ---------------------------------------------------------------- general rename
 
-SITE_LINK = re.compile(r'https?://(?:www\.)?rustdesk\.com[^\s"\'`<>)\]\\]*')
-KEEP = re.compile(r'https?://[^\s"\'`<>)\]]*rustdesk[^\s"\'`<>)\]]*|rustdesk-org', re.I)
+SITE_LINK = re.compile(orig(r'https?://(?:www\.)?oldname\.com[^\s"\'`<>)\]\\]*'))
+RELEASE = re.compile(orig(r'(https?://(?:\w+@)?)github\.com(?=(?::\d+)?/(?:oldname|other)/(?:oldname|other|project)/releases)'))
+LINK = re.compile(orig(r'https?://(?:www\.)?(?:github|reddit)\.com/[^\s"\'`<>)\]]*oldname[^\s"\'`<>)\]]*'), re.I)
+MARKED = re.compile(r'\[([^\]]+)\]\((' + LINK.pattern + r')\)', re.I)
+SHORT = re.compile(orig(r'(?:oldname(?:-org)?/)?(oldname[\w-]*|hbb_common)#(\d+)'), re.I)
+FORK = re.compile(orig(r'\boldname-org\b'))
 GIT_LINE = re.compile(r'(?:^|[\s{,])(?:git|branch|rev|source|ref|resolved-ref|url)\s*[=:]')
 LOCKS = ('Cargo.toml', 'Cargo.lock', 'pubspec.yaml', 'pubspec.lock')
-RULES = [
-    (re.compile(r'com\.carriez'), 'com.soniinteriors'),
-    (re.compile(r'RustDesk(?= [A-Za-z(])'), NAME),
-    (re.compile(r'(?<=[a-z] )RustDesk(?!\.(?:app|exe|dmg|msi)\b)(?=["\'.,;:)!?\s]|$)'), NAME),
-    (re.compile(r'RustDesk'), CODE),
-    (re.compile(r'Rustdesk'), 'Sonidesktop'),
-    (re.compile(r'rustDesk'), 'soniDesktop'),
-    (re.compile(r'rustdesk'), 'sonidesktop'),
-    (re.compile(r'RUSTDESK'), 'SONIDESKTOP'),
-]
-LANG_RULES = [
-    (re.compile(r'RustDesk|Rustdesk'), NAME),
-    (re.compile(r'rustdesk'), 'sonidesktop'),
-    (re.compile(r'RUSTDESK'), 'SONIDESKTOP'),
-]
+RULES = [(re.compile(orig(pat)), new) for pat, new in (
+    (r'com\.carriez', 'com.soniinteriors'),
+    (r'OldName(?= [A-Za-z(])', NAME),
+    (r'(?<=[a-z] )OldName(?!\.(?:app|exe|dmg|msi)\b)(?=["\'.,;:)!?\s]|$)', NAME),
+    (r'OldName', CODE),
+    (r'Oldname', 'Sonidesktop'),
+    (r'oldName', 'soniDesktop'),
+    (r'oldname', 'sonidesktop'),
+    (r'OLDNAME', 'SONIDESKTOP'),
+)]
+LANG_RULES = [(re.compile(orig(pat)), new) for pat, new in (
+    (r'OldName|Oldname', NAME),
+    (r'oldname', 'sonidesktop'),
+    (r'OLDNAME', 'SONIDESKTOP'),
+)]
+
+
+def base(repo):
+    """'the base program' or one of its other projects, in words."""
+    part = re.sub(orig(r'^oldname[-_]?'), '', repo, flags=re.I)
+    return 'upstream ' + part if part else 'upstream'
+
+
+def in_words(m):
+    """A link to the base program's pages, written as words."""
+    url = m.group().rstrip('.,;:')
+    tail = m.group()[len(url):]
+    url, _, mark = url.partition('#')
+    path = url.split('/')[3:]
+    if 'reddit.com' in url:
+        return f'upstream forum post {path[3]}{tail}'
+    who, rest = base(path[1]), path[2:]
+    if not rest:
+        text = f'{who} project'
+    elif rest[0] in ('issues', 'pull', 'discussions'):
+        kind = {'issues': 'issue', 'pull': 'pull request', 'discussions': 'discussion'}[rest[0]]
+        text = f'{who} {kind} {rest[1]}'
+        if mark:
+            text += ', comment ' + mark.rsplit('-', 1)[-1]
+    elif rest[0] == 'blob':
+        text = f'{who} ' + '/'.join(rest[2:]) + (f'#{mark}' if mark else '') + f' at {rest[1][:10]}'
+    elif rest[0] == 'commit':
+        text = f'{who} commit {rest[1][:10]}'
+    elif rest[0] == 'wiki':
+        text = f'{who} wiki ' + '/'.join(rest[1:]) + (f'#{mark}' if mark else '')
+    else:
+        sys.exit(f'no words for this link: {m.group()}')
+    return text + tail
 
 
 def rename_line(line, name, lang):
-    if 'rustdesk' not in line.lower() and 'com.carriez' not in line:
+    if OLD.lower() not in line.lower() and 'com.carriez' not in line:
         return line
-    if name in LOCKS and GIT_LINE.search(line):
+    # Download addresses of building blocks. The build needs them as they are.
+    if name in LOCKS and GIT_LINE.search(line.split('#')[0]):
+        return line
+    if name == 'build.py' and line.startswith('LIBDRMTAP_REPO_PINNED = '):
         return line
     line = SITE_LINK.sub(SITE, line)
-    kept = []
-
-    def hold(m):
-        kept.append(m.group())
-        return f'\x00{len(kept) - 1}\x00'
-
-    line = KEEP.sub(hold, line)
+    line = RELEASE.sub(lambda m: m.group(1) + DOWNLOADS.split('//')[1], line)
+    line = MARKED.sub(lambda m: f'{m.group(1)} ({LINK.sub(in_words, m.group(2))})', line)
+    line = LINK.sub(in_words, line)
+    line = SHORT.sub(lambda m: f'{base(m.group(1))} #{m.group(2)}', line)
+    line = FORK.sub('upstream', line)
     for pat, new in (LANG_RULES if lang else RULES):
         line = pat.sub(new, line)
-    return re.sub('\x00(\\d+)\x00', lambda m: kept[int(m.group(1))], line)
+    return line
+
+
+def rename_text(path, rel):
+    """True when the file has changed."""
+    data = read(path)
+    if b'\0' in data[:8000]:
+        return False
+    try:
+        text = data.decode('utf-8')
+    except UnicodeDecodeError:
+        if OLD.lower().encode() in data.lower():
+            sys.exit(f'{rel} is not UTF-8')
+        return False
+    name = os.path.basename(rel)
+    new = '\n'.join(rename_line(l, name, rel.startswith('src/lang/')) for l in text.split('\n'))
+    if name == 'Cargo.lock' and new != text:
+        new = resort_lock(new)
+    if new == text:
+        return False
+    write(path, new.encode('utf-8'))
+    return True
+
+
+def rename_file(path):
+    leaf = os.path.basename(path)
+    if OLD.lower() not in leaf.lower():
+        return False
+    leaf = leaf.replace(OLD.lower(), 'sonidesktop').replace(OLD, CODE)
+    os.rename(path, os.path.join(os.path.dirname(path), leaf))
+    return True
 
 
 def resort_lock(text):
@@ -347,6 +455,18 @@ def resort_lock(text):
 
 
 def main():
+    if sys.argv[1] == '--text':
+        root = os.path.abspath(sys.argv[2])
+        changed = 0
+        for folder, _, names in os.walk(root):
+            for n in names:
+                path = os.path.join(folder, n)
+                rel = os.path.relpath(path, root).replace(os.sep, '/')
+                if not SKIP.search(rel) and not os.path.islink(path):
+                    changed += rename_text(path, rel)
+                    rename_file(path)
+        print(f'files changed: {changed}')
+        return
     root = os.path.abspath(sys.argv[1])
     cfg = {
         'id': env('SONI_ID_SERVER'),
@@ -364,12 +484,13 @@ def main():
     ]
     cfg['builtin'] = [('hide-powered-by-me', 'Y'), ('hide-remote-printer-settings', 'Y')]
 
-    if 'RwLock::new("RustDesk".to_owned())' not in read(
+    if orig('RwLock::new("OldName".to_owned())') not in read(
             os.path.join(root, 'libs/hbb_common/src/config.rs')).decode():
         sys.exit('This is not a clean upstream checkout.')
 
     problems = []
     for name, old, new, count in specials(cfg):
+        name, old, new = orig(name), orig(old), orig(new)
         path = os.path.join(root, name)
         text = read(path).decode('utf-8')
         found = text.count(old)
@@ -380,35 +501,23 @@ def main():
     if problems:
         sys.exit('Patch points changed:\n' + '\n'.join(problems))
 
+    for part in UNUSED:
+        path = os.path.join(root, *part.split('/'))
+        if os.path.isdir(path):
+            shutil.rmtree(path)
+        else:
+            os.remove(path)
+
     changed = 0
     renamed = []
-    for base in ('', 'libs/hbb_common/'):
-        for f in tracked(os.path.join(root, base)):
-            rel = base + f
+    for start in ('', 'libs/hbb_common/'):
+        for f in tracked(os.path.join(root, start)):
+            rel = start + f
             path = os.path.join(root, rel)
-            if rel.startswith(SKIP) or SKIP_NAME.match(os.path.basename(rel)) or not os.path.isfile(path):
+            if SKIP.search(rel) or not os.path.isfile(path) or os.path.islink(path):
                 continue
-            data = read(path)
-            if b'\0' not in data[:8000]:
-                try:
-                    text = data.decode('utf-8')
-                except UnicodeDecodeError:
-                    if b'rustdesk' in data.lower():
-                        sys.exit(f'{rel} is not UTF-8')
-                    text = None
-                if text is not None:
-                    lang = rel.startswith('src/lang/')
-                    name = os.path.basename(rel)
-                    new = '\n'.join(rename_line(l, name, lang) for l in text.split('\n'))
-                    if name == 'Cargo.lock' and new != text:
-                        new = resort_lock(new)
-                    if new != text:
-                        write(path, new.encode('utf-8'))
-                        changed += 1
-            leaf = os.path.basename(rel)
-            if 'rustdesk' in leaf.lower():
-                new_leaf = leaf.replace('rustdesk', 'sonidesktop').replace('RustDesk', CODE)
-                os.rename(path, os.path.join(os.path.dirname(path), new_leaf))
+            changed += rename_text(path, rel)
+            if rename_file(path):
                 renamed.append(rel)
 
     write(os.path.join(root, 'NOTICE.txt'), NOTICE.encode())
