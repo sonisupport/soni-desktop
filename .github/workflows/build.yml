@@ -115,15 +115,22 @@ jobs:
         with: { name: bridge, path: src }
       - uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0 # v2.0.9
         with: { version: "15.0.6" }
-      - uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
-        with: { channel: stable, flutter-version: "${{ env.FLUTTER_VERSION }}", architecture: x64 }
+      - name: Get Flutter
+        run: |
+          curl.exe -fsSL --retry 3 -o flutter.zip https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.24.5-stable.zip
+          if ((Get-FileHash flutter.zip -Algorithm SHA256).Hash -ne 'b8a7485acd3c6fb23a76b7ac09f89e8d93d62fbff7147c6f5f8c5686d949eeac') { throw 'flutter.zip: SHA-256 mismatch' }
+          New-Item -ItemType Directory -Force C:/flutter-sdk | Out-Null
+          C:\Windows\System32\tar.exe -xf flutter.zip -C C:/flutter-sdk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          'C:\flutter-sdk\flutter\bin' | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - name: Prepare Flutter
         run: |
           flutter precache --windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile engine.zip
           if ((Get-FileHash engine.zip -Algorithm SHA256).Hash -ne 'ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e') { throw 'engine.zip: SHA-256 mismatch' }
           Expand-Archive -Path engine.zip -DestinationPath engine
-          mv -Force engine/* C:/hostedtoolcache/windows/flutter/stable-${{ env.FLUTTER_VERSION }}-x64/bin/cache/artifacts/engine/windows-x64-release/
+          mv -Force engine/* C:/flutter-sdk/flutter/bin/cache/artifacts/engine/windows-x64-release/
       - name: Prepare Flutter, part 2
         shell: bash
         run: |
