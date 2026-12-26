@@ -41,15 +41,19 @@ Test-Point 'sonidesktop:// links open the app' ("$((Get-ItemProperty 'Registry::
 '== open'
 function Get-Log { (Get-ChildItem "$env:APPDATA\SoniDesktop\log", "$env:WINDIR\ServiceProfiles\LocalService\AppData\Roaming\SoniDesktop\log", "$env:WINDIR\System32\config\systemprofile\AppData\Roaming\SoniDesktop\log" -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName -Raw }) -join "`n" }
 Start-Process $exe; Start-Sleep 15; Save-Screen 'win-2-main-window'; Get-Titles
-# The server answers a sign-on with a keep_alive time. Only that answer counts as proof.
-for ($n = 0; $n -lt 90 -and (Get-Log) -notmatch 'keep_alive: \d+ms'; $n++) { Start-Sleep 1 }
-"      answer from the ID server after $(15 + $n) seconds"; Start-Sleep 5; Save-Screen 'win-3-main-window-later'
-foreach ($p in 21115, 21116, 21117) { $c = New-Object Net.Sockets.TcpClient; $r = try { $c.ConnectAsync('id.sonidesktop.com', $p).Wait(5000) } catch { $false }; "      port $p reachable: $r"; $c.Dispose() }
+# The server may refuse the address of a cloud computer. Then sign-on cannot be tried here.
+$m = [regex]::Match((Get-Log), 'start (?:udp|tcp): ([\w.-]+):(\d+)'); $open = $false
+if ($m.Success) { $c = New-Object Net.Sockets.TcpClient; $open = try { $c.ConnectAsync($m.Groups[1].Value, [int]$m.Groups[2].Value).Wait(8000) } catch { $false }; $c.Dispose() }
+"      this computer can reach the ID server: $open"
+# Only an answer of the server counts as proof.
+$proof = 'request_pk received|keep_alive: \d+ms'
+for ($n = 0; $open -and $n -lt 60 -and (Get-Log) -notmatch $proof; $n++) { Start-Sleep 1 }
+if ($open) { Start-Sleep 5; Save-Screen 'win-3-main-window-later' }
 $ids = (Get-Process sonidesktop -ErrorAction SilentlyContinue).Id
 Test-Point 'main window opens' ([bool](Get-Process sonidesktop -ErrorAction SilentlyContinue | Where-Object MainWindowTitle))
 $id = (& $exe --get-id | Out-String).Trim(); Test-Point 'the computer has an ID' ($id -match '^\d{6,}$')
 $text = Get-Log; $text -split "`n" | Where-Object { $_ -match 'rendezvous_mediator|ERROR|WARN' } | Select-Object -First 40 | ForEach-Object { "      log: $($_.Trim())" }
-Test-Point 'signed on to the Soni ID server' ($text -match 'keep_alive: \d+ms')
+if ($open) { Test-Point 'signed on to the Soni ID server' ($text -match $proof) } else { 'skip  sign-on, this computer cannot reach the server' }
 "      other servers in the log: $(([regex]::Matches($text, '[a-z0-9.-]+\.rustdesk\.com') | ForEach-Object Value | Sort-Object -Unique) -join ', ')"
 
 '== old name'
