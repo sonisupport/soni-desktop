@@ -1,0 +1,35 @@
+# Soni Desktop
+
+Build recipe for the Soni Desktop app, the remote help app that Soni Interiors uses for its own computers.
+It is not sold, and there is no support for people outside Soni Interiors.
+
+## What is in here
+
+- `brand/apply-brand.py` turns a clean checkout of the free base program into the Soni Desktop source: name, icons, server settings and links.
+- `ci/versions.env` holds the exact version of the base program.
+- `.github/workflows/build.yml` builds the Windows and Mac apps.
+- `ci/linux/` builds the Linux package.
+
+The base program is downloaded from its own project during a build. Its copyright notices stay in place.
+
+## Build it yourself
+
+The server settings are not in this repository. Put your own in a repository secret named `SONI_SETTINGS`, one per line:
+
+```
+SONI_ID_SERVER=id.example.com
+SONI_RELAY_SERVER=id.example.com
+SONI_API_SERVER=https://api.example.com
+SONI_SERVER_KEY=public key of your server
+```
+
+Then start the workflow "Build Soni Desktop". To only get the changed source, set the same names in your shell and run:
+
+```
+bash ci/get-source.sh soni-desktop-source
+```
+
+## Licence
+
+Copyright (C) Purslane Tech Pte. Ltd. and its contributors. Modified by Soni Interiors, December 2026.
+Free software under the GNU Affero General Public License, version 3, without any warranty. See `LICENCE`.
