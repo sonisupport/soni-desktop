@@ -65,6 +65,38 @@ def write(path, data):
 
 # ---------------------------------------------------------------- exact patches
 
+# The "Why this happens" button in the keyboard question for Linux computers.
+WHY_LINK = """          TextButton(
+            onPressed: consentInProgress
+                ? null
+                : () async {
+                    try {
+                      final opened = await openWaylandKeyboardIssueUrl();
+                      if (!opened) {
+                        // Opening this optional help link almost never fails in
+                        // normal desktop environments. Keep the result handled
+                        // for review hygiene, but avoid a low-value user toast.
+                        debugPrint('Failed to open Wayland keyboard issue URL');
+                      }
+                    } catch (e) {
+                      debugPrint(
+                          'Failed to open Wayland keyboard issue URL: $e');
+                    }
+                  },
+            style: TextButton.styleFrom(
+              foregroundColor: Colors.blue,
+              padding: EdgeInsets.zero,
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: Text(
+              translate('Why this happens'),
+              style: const TextStyle(decoration: TextDecoration.underline),
+            ),
+          ).marginOnly(bottom: 6),
+"""
+
+
 def specials(cfg):
     disp = 'crate::get_display_name()'
     app = 'crate::get_app_name()'
@@ -76,6 +108,7 @@ def specials(cfg):
     conf = 'libs/hbb_common/src/config.rs'
     win = 'src/platform/windows.rs'
     settingp = 'flutter/lib/desktop/pages/desktop_setting_page.dart'
+    toolbar = 'flutter/lib/common/widgets/toolbar.dart'
     installp = 'flutter/lib/desktop/pages/install_page.dart'
     artifact = 'src/updater/artifact.rs'
     return [
@@ -203,6 +236,17 @@ def specials(cfg):
          "                                  decorationColor: Colors.white),\n"
          "                            ),\n"
          "                          ).marginOnly(top: 8),\n", 1),
+
+        # --- a help link that opened the upstream project's web site
+        (toolbar, "import 'package:url_launcher/url_launcher.dart';\n", '', 1),
+        (toolbar,
+         "const String kWaylandKeyboardIssueUrl =\n"
+         "    'https://github.com/rustdesk/rustdesk/issues/14586';\n", '', 1),
+        (toolbar,
+         "Future<bool> openWaylandKeyboardIssueUrl() {\n  return launchUrl(\n"
+         "    Uri.parse(kWaylandKeyboardIssueUrl),\n"
+         "    mode: LaunchMode.externalApplication,\n  );\n}\n\n", '', 1),
+        (toolbar, WHY_LINK, '', 1),
 
         # --- no update checks against the upstream project
         (settingp,

@@ -43,6 +43,7 @@ cargo build --locked --lib --features hwcodec,flutter,unix-file-copy-paste,drm,d
 say "app window"
 export PATH=/opt/flutter/bin:$PATH DEB_ARCH=amd64
 (cd flutter && flutter pub get --enforce-lockfile) >$LOG/flutter.log 2>&1
+python3 -I /brand/apply-plugins.py /work/src
 python3 ./build.py --flutter --skip-cargo >>$LOG/flutter.log 2>&1
 
 say "package"
