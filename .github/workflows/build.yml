@@ -196,6 +196,14 @@ jobs:
           mkdir -p ../out
           cp target/release/sonidesktop-portable-packer.exe ../out/Soni-Desktop-Windows-install.exe
           ls -l sonidesktop ../out
+      - name: Check that the installer holds the app
+        shell: bash
+        run: |
+          size=$(stat -c %s out/Soni-Desktop-Windows-install.exe)
+          [ "$size" -gt 15000000 ] || { echo "The installer has only $size bytes, so the app is not in it"; exit 1; }
+          # Unpack it once on this computer and compare the program with the one that went in.
+          out/Soni-Desktop-Windows-install.exe --version; sleep 8
+          cmp "$LOCALAPPDATA/sonidesktop/sonidesktop.exe" src/sonidesktop/sonidesktop.exe
       - name: Start the app once
         shell: bash
         run: |

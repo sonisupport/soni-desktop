@@ -179,6 +179,9 @@ def specials(cfg):
         ('libs/portable/Cargo.toml', 'ProductName = "RustDesk"', f'ProductName = "{NAME}"', 1),
         ('libs/portable/Cargo.toml', 'All rights reserved."',
          f'All rights reserved. Modified by {MAKER}, 2026."', 1),
+        # The installer finds its files by this name. It has 8 letters upstream and more here.
+        ('libs/portable/src/bin_reader.rs', 'const IDENTIFIER_LENGTH: usize = 8;',
+         'const IDENTIFIER_LENGTH: usize = IDENTIFIER.len();', 1),
         ('res/rustdesk.desktop', 'Name=RustDesk\n', f'Name={NAME}\n', 1),
         ('res/rustdesk-link.desktop', 'Name=RustDesk\n', f'Name={NAME}\n', 1),
         ('res/rustdesk.service', 'Description=RustDesk\n', f'Description={NAME}\n', 1),
