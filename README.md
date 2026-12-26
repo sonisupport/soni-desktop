@@ -6,6 +6,7 @@ It is not sold, and there is no support for people outside Soni Interiors.
 ## What is in here
 
 - `brand/apply-brand.py` turns a clean checkout of the free base program into the Soni Desktop source: name, icons, server settings and links.
+- `brand/apply-plugins.py` puts the name into the window library that Flutter downloads during a build.
 - `ci/versions.env` holds the exact version of the base program.
 - `.github/workflows/build.yml` builds the Windows and Mac apps.
 - `ci/linux/` builds the Linux package.
