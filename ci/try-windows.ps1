@@ -46,7 +46,7 @@ $m = [regex]::Match((Get-Log), 'start (?:udp|tcp): ([\w.-]+):(\d+)'); $open = $f
 if ($m.Success) { $c = New-Object Net.Sockets.TcpClient; $open = try { $c.ConnectAsync($m.Groups[1].Value, [int]$m.Groups[2].Value).Wait(8000) } catch { $false }; $c.Dispose() }
 "      this computer can reach the ID server: $open"
 # Only an answer of the server counts as proof.
-$proof = 'request_pk received|keep_alive: \d+ms'
+$proof = 'Latency of [\w.-]+:\d+: |request_pk received|keep_alive: \d+ms'
 for ($n = 0; $open -and $n -lt 60 -and (Get-Log) -notmatch $proof; $n++) { Start-Sleep 1 }
 if ($open) { Start-Sleep 5; Save-Screen 'win-3-main-window-later' }
 $ids = (Get-Process sonidesktop -ErrorAction SilentlyContinue).Id
