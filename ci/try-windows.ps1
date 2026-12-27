@@ -24,11 +24,13 @@ function Save-Strip([string]$Name, $Window, [int]$Count, [int]$Pause = 3) {
   }
   $i.Save("$Out\$Name.png"); $g.Dispose(); $i.Dispose()
 }
+# The log of a run is public, so it shows no internet address.
+function Hide-Address([string]$Text) { $Text -replace '\b\d{1,3}(\.\d{1,3}){3}\b', '(address)' }
 function Test-Point([string]$What, [bool]$Ok) { if ($Ok) { "ok    $What" } else { "FAIL  $What"; $script:bad++ } }
 function Show-Windows { Get-Window | Where-Object { $_.Title -notmatch '^(Program Manager|Default IME|MSCTFIME UI)$' } | ForEach-Object { "      window: $($_.Title) ($($_.Program).exe, $($_.Kind))" } }
 # The real window of the app. Its message box has the same title, but it is of another kind.
 function Wait-App([int]$Seconds = 60) {
-  for ($n = 0; $n -lt $Seconds * 2; $n++) { $w = Get-Window '^Soni Desktop$' | Where-Object { $_.Program -eq 'sonidesktop' -and $_.Kind -match '^FLUTTER_RUNNER' } | Select-Object -First 1; if ($w) { return $w }; Start-Sleep -Milliseconds 500 }
+  for ($n = 0; $n -lt $Seconds * 2; $n++) { $w = Get-Window '^Soni Desktop( - Install)?$' | Where-Object { $_.Program -eq 'sonidesktop' -and $_.Kind -match '^FLUTTER_RUNNER' } | Select-Object -First 1; if ($w) { return $w }; Start-Sleep -Milliseconds 500 }
 }
 # Opens the app and looks whether its window comes. Gives the window in $main.
 function Test-App([string]$What, [string]$Program, [string]$Picture, [int]$More = 8) {
@@ -196,6 +198,8 @@ if ($Part -ne 'refused') {
     foreach ($pause in 10, 25) { Test-Typing "keys overlap, $pause ms" 'the quick brown fox jumps over 13 lazy dogs and the bookkeeper adds 0099 success mississippi' { param($t) [SoniWindows]::Roll($t, $pause) } }
     # Many short lines: Enter must never overtake a letter.
     Test-Typing 'forty short lines' ((1..40 | ForEach-Object { "ab$_" }) -join "`n") { param($t) Send-Text $t 0 }
+    # Copied lines end with two characters on Windows. The other computer must get one Enter for each.
+    Test-Typing 'pasted lines' ((1..40 | ForEach-Object { "line $_ of a script" }) -join "`n") { param($t) [Windows.Forms.Clipboard]::SetText(($t -replace "`n", "`r`n")); Send-Together 0x11 0x56; Start-Sleep 1 }
     Stop-App; Start-Process $exe; Start-Sleep 8
   }
 
@@ -214,7 +218,7 @@ if ($Part -ne 'refused') {
     }
   }
   $id = (& $exe --get-id | Out-String).Trim(); Test-Point 'the computer has an ID' ($id -match '^\d{6,}$')
-  $text = Get-Log; $text -split "`n" | Where-Object { $_ -match 'rendezvous_mediator|ERROR|WARN' } | Select-Object -First 40 | ForEach-Object { "      log: $($_.Trim())" }
+  $text = Get-Log; $text -split "`n" | Where-Object { $_ -match 'rendezvous_mediator|ERROR|WARN' } | Select-Object -First 40 | ForEach-Object { "      log: $(Hide-Address $_.Trim())" }
   if ($open) { Test-Point 'signed on to the Soni ID server' ($text -match $proof) } else { 'skip  sign-on, this computer cannot reach the server' }
   "      other servers in the log: $(([regex]::Matches($text, "[a-z0-9.-]+\.$($names[0])\.com") | ForEach-Object Value | Sort-Object -Unique) -join ', ')"
 

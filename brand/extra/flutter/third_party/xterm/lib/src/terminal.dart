@@ -319,7 +319,12 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
   /// See also:
   /// - [textInput]
   void paste(String text) {
+    // A program expects the Enter key at the end of a line. PowerShell takes a
+    // bare line feed as "new line above" and turned pasted scripts around.
+    text = text.replaceAll('\r\n', '\r').replaceAll('\n', '\r');
     if (_bracketedPasteMode) {
+      // Pasted text must not end the paste by itself.
+      text = text.replaceAll('\x1b[201~', '');
       onOutput?.call(_emitter.bracketedPaste(text));
     } else {
       textInput(text);

@@ -225,4 +225,32 @@ void main() {
     expect(sent.last, '<End>');
     order.dispose();
   });
+
+  test('pasted lines end with the Enter key', () {
+    final sent = <String>[];
+    final terminal = Terminal(onOutput: sent.add);
+    for (final (text, expected) in [
+      ('one\ntwo\n', 'one\rtwo\r'),
+      ('one\r\ntwo\r\n', 'one\rtwo\r'),
+      ('one\rtwo', 'one\rtwo'),
+      ('one\n\r\n\ntwo', 'one\r\r\rtwo'),
+      ('ä€漢😀 | \$x', 'ä€漢😀 | \$x'),
+    ]) {
+      sent.clear();
+      terminal.paste(text);
+      expect(sent, [expected]);
+
+      sent.clear();
+      terminal.write('\x1b[?2004h');
+      terminal.paste(text);
+      expect(sent, ['\x1b[200~$expected\x1b[201~']);
+      terminal.write('\x1b[?2004l');
+    }
+
+    // Pasted text cannot end the paste and go on as if it was typed.
+    sent.clear();
+    terminal.write('\x1b[?2004h');
+    terminal.paste('a\x1b[201~\nb');
+    expect(sent, ['\x1b[200~a\rb\x1b[201~']);
+  });
 }

@@ -14,6 +14,7 @@ LIVE = "import 'package:flutter_hbb/desktop/widgets/soni_live.dart';\n"
 PERMISSIONS = "import 'package:flutter_hbb/desktop/widgets/soni_permissions.dart';\n"
 NEW_SHELL = "import 'package:flutter_hbb/common/widgets/soni_new_shell.dart';\n"
 DOT = "import 'package:flutter_hbb/common/widgets/soni_dot.dart';\n"
+ONLY_HERE = "import 'package:flutter_hbb/common/widgets/soni_only_here.dart';\n"
 CONSTS = "import 'package:flutter_hbb/consts.dart';\n"
 
 # What a message of the base program says in plain words. The program itself
@@ -143,6 +144,7 @@ def changes(name):
     model = 'flutter/lib/models/model.dart'
     common = 'flutter/lib/common.dart'
     signin = 'flutter/lib/common/widgets/login.dart'
+    settings = 'flutter/lib/desktop/pages/desktop_setting_page.dart'
     helper = f'{name} Troubleshooter'
     return [
         # ------------------------------------------------ 1. live light
@@ -348,13 +350,17 @@ def changes(name):
         (model, CONSTS, WORDS + CONSTS, 1),
         # Plain words instead of the texts of the system and its libraries.
         (common, "import 'package:flutter_hbb/common/formatter/id_formatter.dart';\n",
-         "import 'package:flutter_hbb/common/formatter/id_formatter.dart';\n" + WORDS, 1),
+         "import 'package:flutter_hbb/common/formatter/id_formatter.dart';\n" + ONLY_HERE + WORDS, 1),
         (common, 'String translate(String name) {\n',
          'String translate(String name) {\n  name = plainReason(name);\n', 1),
         (common, '  String translateText(String text) {\n',
          '  String translateText(String text) {\n    text = plainReason(text);\n', 1),
         (common, '      SelectableText(gFFI.userModel.networkError.value,\n',
          '      SelectableText(plainReason(gFFI.userModel.networkError.value),\n', 1),
+        # The base program prints the microphone answer every time it looks.
+        # The list looks every second, which would fill the log.
+        (common, '  int res = await kMacOSPermChannel.invokeMethod("canRecordAudio");\n  print(res);\n',
+         '  int res = await kMacOSPermChannel.invokeMethod("canRecordAudio");\n', 1),
         # "OK" and the Enter key closed the whole window while the connection was tried
         # again. A person who types in a frozen command line presses Enter easily.
         (common, """  if (type != "connecting" && type != "success" && !type.contains("nook")) {
@@ -500,6 +506,56 @@ def changes(name):
         (home, "import 'package:flutter_hbb/desktop/widgets/update_progress.dart';\n",
          PERMISSIONS + "import 'package:flutter_hbb/desktop/widgets/update_progress.dart';\n", 1),
         (home, MAC_CARDS, '      return const SoniMacPermissions();\n', 1),
+        # macOS does not tell an app what became of its questions. So the list of permissions
+        # looks itself: one question after the other, never two at the same time.
+        ('flutter/macos/Runner/MainFlutterWindow.swift', '                case "bumpMouse":\n',
+         """                case "soniInFront":
+                    // 2: macOS shows a question. 1: another program is in front. 0: this app is.
+                    let askers = ["universalAccessAuthWarn", "UserNotificationCenter", "SecurityAgent",
+                                  "coreautha", "LocalAuthenticationRemoteService"]
+                    let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                             kCGNullWindowID) as? [[String: Any]] ?? []
+                    if windows.contains(where: { askers.contains($0[kCGWindowOwnerName as String] as? String ?? "") }) {
+                        result(2)
+                        break
+                    }
+                    let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
+                    result(NSApplication.shared.isActive || front.isEmpty || askers.contains(front) ? 0 : 1)
+                case "bumpMouse":
+""", 1),
+        ('src/platform/macos.rs', """            return IsCanScreenRecording(if prompt { YES } else { NO }) == YES;
+        }
+""", """            let allowed = IsCanScreenRecording(if prompt { YES } else { NO }) == YES;
+            if allowed && prompt && major_version() >= 15 {
+                record_once();
+            }
+            return allowed;
+        }
+""", 1),
+        ('src/platform/macos.rs', """// macOS >= 10.15
+// https://stackoverflow.com/questions/56597221/detecting-screen-recording-settings-on-macos-catalina/
+""", """// From version 15 on macOS asks a second time when the screen is really recorded. Let it ask
+// while somebody sits at this Mac, and not first when a helper connects.
+fn record_once() {
+    std::thread::spawn(|| {
+        use scrap::{Capturer, Display};
+        if let Ok(display) = Display::primary() {
+            if let Ok(recording) = Capturer::new(display) {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                drop(recording);
+            }
+        }
+    });
+}
+
+// macOS >= 10.15
+// https://stackoverflow.com/questions/56597221/detecting-screen-recording-settings-on-macos-catalina/
+""", 1),
+        ('flutter/macos/Runner/Info.plist',
+         '\t<string>Record the sound from microphone for the purpose of the remote desktop.</string>\n',
+         '\t<string>For voice calls while somebody helps on this Mac.</string>\n'
+         '\t<key>NSLocalNetworkUsageDescription</key>\n'
+         '\t<string>Soni Desktop connects directly to computers in the same office. That is faster.</string>\n', 1),
         (home, 'Color.fromARGB(255, 226, 66, 188)', 'Color(0xFFA80C0C)', 1),
         (home, 'Color.fromARGB(255, 244, 114, 124)', 'Color(0xFFC62F2F)', 1),
         (install, "import 'package:flutter_hbb/desktop/widgets/install_directory_confirmation.dart';\n",
@@ -512,6 +568,26 @@ def changes(name):
         (install, '                  )).marginSymmetric(vertical: 2 * em),\n',
          '                  )).marginSymmetric(vertical: em),\n', 1),
         (install, 'horizontal: 4 * em, vertical: 3 * em', 'horizontal: 4 * em, vertical: 2 * em', 1),
+
+        # A helper cannot use Soni Desktop's own window on the other computer. The window only
+        # went dark there. Say why, and how the person there can allow it.
+        (common, """                offstage: !block.value,
+                child: Container(
+                  color: Colors.black.withOpacity(0.5),
+                )),
+""", """                offstage: !block.value,
+                child: use == null
+                    ? const OnlyHereCover.visitors()
+                    : const OnlyHereCover.window()),
+""", 1),
+        (settings, "import 'package:flutter_hbb/common/widgets/setting_widgets.dart';\n",
+         "import 'package:flutter_hbb/common/widgets/setting_widgets.dart';\n" + ONLY_HERE, 1),
+        (settings, """        if (videoConnBlock)
+          Container(
+            color: Colors.black.withOpacity(0.5),
+          )
+""", """        if (videoConnBlock) const OnlyHereCover.settings(),
+""", 1),
 
         # ------------------------------------------------ 3. PowerShell
         (connect, CONSTS, WORDS + CONSTS, 1),
@@ -551,8 +627,7 @@ def changes(name):
         (toolbar, "import 'package:flutter_hbb/common/widgets/login.dart';\n",
          "import 'package:flutter_hbb/common/widgets/login.dart';\n" + WORDS, 1),
         (toolbar, "Text('${translate('Terminal')} (beta)')", 'Text(shellName(pi.platform))', 1),
-        ('flutter/lib/desktop/pages/desktop_setting_page.dart',
-         "            _OptionCheckBox(context, 'Enable terminal', kOptionEnableTerminal,\n",
+        (settings, "            _OptionCheckBox(context, 'Enable terminal', kOptionEnableTerminal,\n",
          "            _OptionCheckBox(\n                context, 'Enable PowerShell / Terminal', kOptionEnableTerminal,\n", 1),
         # The window on the other computer that shows who is connected.
         ('flutter/lib/desktop/pages/server_page.dart', 'translate("Terminal"),\n',
@@ -696,6 +771,20 @@ def changes(name):
     );
   }
 """, 1),
+        # Without the background service nothing told a Linux shell what kind of window it has,
+        # so "clear" and others answered "TERM environment variable not set."
+        ('src/server/terminal_service.rs',
+         '        // Note: On Windows with user_token, we use helper mode (handle_open_with_helper)\n',
+         """        #[cfg(target_os = "linux")]
+        if matches!(
+            std::env::var("TERM").as_deref(),
+            Err(_) | Ok("" | "unknown" | "dumb")
+        ) {
+            cmd.env("TERM", "xterm-256color");
+        }
+
+        // Note: On Windows with user_token, we use helper mode (handle_open_with_helper)
+""", 1),
         # The tests of the base program know the new button and the new words.
         ('flutter/test/remote_id_autocomplete_test.dart',
          "  bool mainIsOptionFixed({required String key, dynamic hint}) => false;\n",
@@ -708,12 +797,12 @@ def changes(name):
         ('src/lang/en.rs', '    ].iter().cloned().collect();\n',
          ''.join(f'        ("{old}", "{new}"),\n' for old, new in PLAIN_WORDS)
          + '    ].iter().cloned().collect();\n', 1),
-        # "... install (1).exe" is the installer too.
         # The password questions of macOS in plain words.
         ('src/platform/privileges_scripts/install.scpt', ' wants to install daemon and agent"',
          ' wants to add its background service, which keeps this Mac reachable."', 1),
         ('src/platform/privileges_scripts/uninstall.scpt', ' wants to unload daemon"',
          ' wants to remove its background service."', 1),
+        # "... install (1).exe" is the installer too.
         ('src/common.rs', 'name.to_lowercase().ends_with("install.exe")',
          'std::path::Path::new(name)\n            .file_name()\n'
          '            .is_some_and(|n| n.to_string_lossy().to_lowercase().contains("install"))', 1),

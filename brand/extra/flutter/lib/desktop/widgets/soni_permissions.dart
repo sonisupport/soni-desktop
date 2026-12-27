@@ -14,6 +14,28 @@ const _settingsPane =
 
 enum _Need { screen, control, keyboard, microphone, service }
 
+/// What is in front on this Mac.
+enum _Front { soni, other, question }
+
+/// A question that waits for its answer.
+class _Question {
+  _Question(this.need, {this.patience = 20, this.page, this.seen = false});
+
+  final _Need? need;
+
+  /// How many seconds a slow Mac may take to show it.
+  final int patience;
+
+  /// macOS asks only once. After that only this page of its settings helps.
+  String? page;
+
+  bool seen;
+  int seconds = 0;
+
+  /// macOS has not told the answer yet. Only the microphone tells it.
+  bool open = false;
+}
+
 /// Mac: one list with every permission. The first start asks for each missing
 /// one, one after the other. After that the list stays until all are on.
 class SoniMacPermissions extends StatefulWidget {
@@ -23,14 +45,14 @@ class SoniMacPermissions extends StatefulWidget {
   State<SoniMacPermissions> createState() => _SoniMacPermissionsState();
 }
 
-class _SoniMacPermissionsState extends State<SoniMacPermissions>
-    with WidgetsBindingObserver {
+class _SoniMacPermissionsState extends State<SoniMacPermissions> {
   final Map<_Need, bool> _on = {};
   final Set<_Need> _asked = {};
   Timer? _timer;
+  _Question? _question;
+  bool _microphoneAnswered = false;
   bool _busy = false;
-  _Need? _waitingFor;
-  DateTime _askedAt = DateTime.fromMillisecondsSinceEpoch(0);
+  int _seconds = 0;
 
   static const _names = {
     _Need.screen: 'Screen Recording',
@@ -49,113 +71,186 @@ class _SoniMacPermissionsState extends State<SoniMacPermissions>
         'A background service keeps this Mac reachable. Asks for the Mac password',
   };
 
+  static const _pages = {
+    _Need.screen: 'ScreenCapture',
+    _Need.control: 'Accessibility',
+    _Need.keyboard: 'ListenEvent',
+    _Need.microphone: 'Microphone',
+  };
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _check().then((_) {
-      Future.delayed(const Duration(seconds: 2), _askNext);
-    });
-    _timer = Timer.periodic(const Duration(seconds: 2), (_) => _check());
+    _check();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _everySecond());
   }
 
   @override
   void dispose() {
     _timer?.cancel();
-    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    super.didChangeAppLifecycleState(state);
-    if (state != AppLifecycleState.resumed || _waitingFor == null) return;
-    // Back from a question or from the System Settings.
-    if (DateTime.now().difference(_askedAt).inMilliseconds < 900) return;
-    _check().then((_) => _askNext());
-  }
-
-  bool get _serviceWanted => !mainGetBoolOptionSync(kOptionStopService);
-
-  Future<void> _check() async {
+  // macOS tells an app nothing about its questions, so look every second.
+  Future<void> _everySecond() async {
     if (_busy) return;
     _busy = true;
     try {
-      final before = Map<_Need, bool>.from(_on);
-      _on[_Need.screen] = bind.mainIsCanScreenRecording(prompt: false);
-      _on[_Need.control] = bind.mainIsProcessTrusted(prompt: false);
-      _on[_Need.keyboard] = bind.mainIsCanInputMonitoring(prompt: false);
-      _on[_Need.service] =
-          !_serviceWanted || bind.mainIsInstalledDaemon(prompt: false);
-      try {
-        _on[_Need.microphone] =
-            await osxCanRecordAudio() == PermissionAuthorizeType.authorized;
-      } catch (_) {
-        _on[_Need.microphone] = true;
-      }
-      if (!mounted) return;
-      if (_Need.values.any((n) => before[n] != _on[n])) setState(() {});
-      final waiting = _waitingFor;
-      if (waiting != null && _on[waiting] == true) {
-        _waitingFor = null;
-        Future.delayed(const Duration(milliseconds: 800), _askNext);
+      _seconds++;
+      final question = _question;
+      // Everything is on: a look now and then is enough.
+      final calm = question == null && !_on.containsValue(false);
+      if (_seconds % (calm ? 30 : 2) == 0) await _check();
+      if (question != null) {
+        await _follow(question);
+      } else if (_seconds == 3) {
+        await _askNext();
       }
     } finally {
       _busy = false;
     }
   }
 
+  Future<void> _check() async {
+    final now = {
+      _Need.screen: bind.mainIsCanScreenRecording(prompt: false),
+      _Need.control: bind.mainIsProcessTrusted(prompt: false),
+      _Need.keyboard: bind.mainIsCanInputMonitoring(prompt: false),
+      _Need.microphone: true,
+      _Need.service: mainGetBoolOptionSync(kOptionStopService) ||
+          bind.mainIsInstalledDaemon(prompt: false),
+    };
+    try {
+      final microphone = await osxCanRecordAudio();
+      now[_Need.microphone] = microphone == PermissionAuthorizeType.authorized;
+      _microphoneAnswered = microphone != PermissionAuthorizeType.undetermined;
+    } catch (_) {}
+    if (!mounted || _Need.values.every((n) => _on[n] == now[n])) return;
+    setState(() => _on.addAll(now));
+  }
+
+  Future<_Front> _front() async {
+    try {
+      final n = await kMacOSPermChannel.invokeMethod<int>('soniInFront') ?? 0;
+      return _Front.values[n];
+    } catch (_) {
+      return _Front.soni;
+    }
+  }
+
   // Each new version is a new app for macOS, so the questions come again once.
   String _askedKey(_Need need) => 'soni-asked-${need.name}';
+
+  /// Waits until the question is answered. Two questions at the same time
+  /// would cover each other.
+  Future<void> _follow(_Question question) async {
+    question.seconds++;
+    final front = await _front();
+    if (!mounted || !identical(question, _question)) return;
+    if (front == _Front.question) {
+      question.seen = true;
+      return;
+    }
+    final need = question.need;
+    if (_on[need] != true) {
+      // The person is in the System Settings or does something else.
+      if (front == _Front.other) return;
+      if (question.open && question.seconds < 120) return;
+      if (!question.seen) {
+        final page = question.page;
+        if (page != null && question.seconds >= 3) {
+          question.page = null;
+          launchUrl(Uri.parse('$_settingsPane$page')).catchError((_) => false);
+        }
+        if (question.seconds < question.patience) return;
+      }
+    }
+    _question = null;
+    // Only now: when macOS ends the app for the new permission, the person
+    // has not answered the next question yet.
+    if (need != null) {
+      await bind.mainSetLocalOption(
+          key: _askedKey(need), value: await bind.mainGetBuildDate());
+    }
+    await _askNext();
+  }
 
   Future<void> _askNext() async {
     // macOS forgets permissions of an app that runs from the disk image.
     if (!mounted || !bind.mainIsInstalled()) return;
+    final front = await _front();
     final build = await bind.mainGetBuildDate();
-    for (final need in _Need.values) {
-      if (_on[need] == true || _asked.contains(need)) continue;
-      _asked.add(need);
-      final key = _askedKey(need);
-      if (bind.mainGetLocalOption(key: key) == build) continue;
-      await bind.mainSetLocalOption(key: key, value: build);
-      await _ask(need, byHand: false);
+    if (!mounted || _question != null) return;
+    if (front == _Front.question) {
+      _question = _Question(null, seen: true);
       return;
     }
-    _waitingFor = null;
+    if (_on[_Need.screen] == true && _recordIsDue(build)) {
+      await bind.mainSetLocalOption(
+          key: _recordedKey,
+          value: '$build|${DateTime.now().millisecondsSinceEpoch}');
+      _question = _Question(null, patience: 15);
+      bind.mainIsCanScreenRecording(prompt: true);
+      return;
+    }
+    for (final need in _Need.values) {
+      if (_on[need] == true || _asked.contains(need)) continue;
+      // Accessibility brings Input Monitoring along.
+      if (need == _Need.keyboard && _on[_Need.control] != true) continue;
+      if (need == _Need.microphone && _microphoneAnswered) continue;
+      if (bind.mainGetLocalOption(key: _askedKey(need)) == build) continue;
+      _asked.add(need);
+      _ask(need, byHand: false);
+      return;
+    }
+    // Looks for computers in the same office. macOS asks once whether that is
+    // allowed.
+    if (bind.mainGetLocalOption(key: _nearbyKey) == build) return;
+    await bind.mainSetLocalOption(key: _nearbyKey, value: build);
+    bind.mainDiscover();
   }
 
-  Future<void> _ask(_Need need, {required bool byHand}) async {
-    _askedAt = DateTime.now();
-    _waitingFor = need;
-    void open(String pane) => launchUrl(Uri.parse('$_settingsPane$pane'));
+  static const _nearbyKey = 'soni-asked-nearby';
+  static const _recordedKey = 'soni-recorded';
+
+  /// From version 15 on macOS asks a second time when the screen is really
+  /// recorded, and again about once a month. That would be the moment when a
+  /// helper connects and maybe nobody sits here. So record it once now.
+  bool _recordIsDue(String build) {
+    final last = bind.mainGetLocalOption(key: _recordedKey).split('|');
+    if (last.first != build) return true;
+    final age = DateTime.now().millisecondsSinceEpoch -
+        (int.tryParse(last.last) ?? 0);
+    return age.abs() > const Duration(days: 31).inMilliseconds;
+  }
+
+  void _ask(_Need need, {required bool byHand}) {
+    if (need == _Need.keyboard && _on[_Need.control] != true) {
+      need = _Need.control;
+    }
+    final question = _Question(need, page: byHand ? _pages[need] : null);
+    _question = question;
     switch (need) {
       case _Need.screen:
         bind.mainIsCanScreenRecording(prompt: true);
-        // macOS shows its own question only once for each app. After that only
-        // the settings page helps.
-        if (byHand) open('ScreenCapture');
         break;
       case _Need.control:
         bind.mainIsProcessTrusted(prompt: true);
-        if (byHand) open('Accessibility');
         break;
       case _Need.keyboard:
         bind.mainIsCanInputMonitoring(prompt: true);
-        if (byHand) open('ListenEvent');
         break;
       case _Need.microphone:
-        if (await osxCanRecordAudio() == PermissionAuthorizeType.undetermined) {
-          await osxRequestAudio();
-        } else if (byHand) {
-          open('Microphone');
-        }
+        question.open = true;
+        osxRequestAudio()
+            .catchError((_) => false)
+            .whenComplete(() => question.open = false);
         break;
       case _Need.service:
         bind.mainIsInstalledDaemon(prompt: true);
         break;
     }
   }
-
   Widget _row(_Need need) {
     final on = _on[need] == true;
     return Tooltip(
