@@ -771,6 +771,28 @@ fn record_once() {
     );
   }
 """, 1),
+        # A message covered the title bar too, so the window could not be closed, moved or
+        # made small as long as it was open. The file window of the base program does it this way.
+        (shell, '  bool _windowClosing = false;\n', """  bool _windowClosing = false;
+  // Messages lie below the title bar, so that the window can still be moved and closed.
+  final _overlayKeyState = OverlayKeyState();
+""", 1),
+        (shell, '        tabController: tabController,\n        forceRelay: forceRelay,\n',
+         '        tabController: tabController,\n        overlayKeyState: _overlayKeyState,\n'
+         '        forceRelay: forceRelay,\n', 1),
+        (shell, '          onWindowCloseButton: handleWindowCloseButton,\n',
+         """          onWindowCloseButton: handleWindowCloseButton,
+          pageViewBuilder: (pageView) => Overlay(
+              key: _overlayKeyState.key,
+              initialEntries: [OverlayEntry(builder: (_) => pageView)]),
+""", 1),
+        (page, '    required this.tabController,\n',
+         '    required this.tabController,\n    required this.overlayKeyState,\n', 1),
+        (page, '  final DesktopTabController tabController;\n',
+         '  final DesktopTabController tabController;\n  final OverlayKeyState overlayKeyState;\n', 1),
+        (page, '      connToken: widget.connToken,\n    );\n',
+         '      connToken: widget.connToken,\n    );\n'
+         '    _ffi.dialogManager.setOverlayState(widget.overlayKeyState);\n', 1),
         # Without the background service nothing told a Linux shell what kind of window it has,
         # so "clear" and others answered "TERM environment variable not set."
         ('src/server/terminal_service.rs',
