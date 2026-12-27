@@ -20,6 +20,7 @@ public static class SoniWindows
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n);
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
     [DllImport("user32")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32")] public static extern bool IsWindowEnabled(IntPtr h);
     [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
     [DllImport("user32")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr a, IntPtr b);
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeoutW(IntPtr h, uint m, IntPtr a, string b, uint flags, uint ms, out IntPtr r);
@@ -106,10 +107,10 @@ public static class SoniWindows
 }
 '@
 
-# All visible windows with a title, as objects with Title, Program and Handle.
+# All visible windows with a title, as objects with Title, Program, Kind and Handle.
 function Get-Window([string]$Title = '') {
   foreach ($w in [SoniWindows]::All([IntPtr]::Zero)) {
-    if ($w.Title -match $Title) { [pscustomobject]@{ Title = $w.Title; Program = (Get-Process -Id $w.Process -ErrorAction SilentlyContinue).ProcessName; Process = $w.Process; Handle = $w.Handle } }
+    if ($w.Title -match $Title) { [pscustomobject]@{ Title = $w.Title; Program = (Get-Process -Id $w.Process -ErrorAction SilentlyContinue).ProcessName; Process = $w.Process; Kind = $w.Kind; Handle = $w.Handle } }
   }
 }
 # Waits for a window with this title and gives it.
@@ -118,9 +119,17 @@ function Wait-Window([string]$Title, [int]$Seconds = 30) {
 }
 # The words in a message box.
 function Get-Words($Window) { ([SoniWindows]::All($Window.Handle) | Where-Object Kind -eq 'Static' | ForEach-Object { [SoniWindows]::Read($_.Handle) } | Where-Object { $_ }) -join ' ' -replace '\s+', ' ' }
-# Presses the button with this text. Gives false when it is not there.
-function Push-Button($Window, [string]$Text) {
-  $b = [SoniWindows]::All($Window.Handle) | Where-Object { $_.Title -eq $Text -and $_.Kind -match 'BUTTON' } | Select-Object -First 1
+# Waits until the button with this text can be pressed and gives it.
+function Wait-Button($Window, [string]$Text, [int]$Seconds = 0) {
+  for ($n = 0; $n -le $Seconds * 2; $n++) {
+    if ($n) { Start-Sleep -Milliseconds 500 }
+    $b = [SoniWindows]::All($Window.Handle) | Where-Object { $_.Title -eq $Text -and $_.Kind -match 'BUTTON' -and [SoniWindows]::IsWindowEnabled($_.Handle) } | Select-Object -First 1
+    if ($b) { return $b }
+  }
+}
+# Presses the button with this text. Gives false when it cannot be pressed.
+function Push-Button($Window, [string]$Text, [int]$Seconds = 0) {
+  $b = Wait-Button $Window $Text $Seconds
   if (-not $b) { return $false }
   [SoniWindows]::PostMessageW($b.Handle, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
 }

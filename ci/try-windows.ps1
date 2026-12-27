@@ -1,8 +1,9 @@
 # Tries the Windows installer on a throwaway computer. Never run this on your own computer.
 # With -Wait it stays for some minutes, so that a real helper can connect to it. With -Other it
 # opens the command line of that computer and types there. The password for both comes from
-# SONI_TRY_PASSWORD. -Part refused does only the tests with files that Windows refuses.
-param([Parameter(Mandatory)][string]$Installer, [string]$Out = 'pictures', [int]$Wait = 0, [string]$Other = '', [ValidateSet('all', 'refused')][string]$Part = 'all')
+# SONI_TRY_PASSWORD. -Part refused does only the tests with files that Windows refuses, -Part live
+# only those that need the server. It ends early when the server does not know the address here.
+param([Parameter(Mandatory)][string]$Installer, [string]$Out = 'pictures', [int]$Wait = 0, [string]$Other = '', [ValidateSet('all', 'refused', 'live')][string]$Part = 'all')
 if (-not $env:GITHUB_ACTIONS) { throw 'Only for a throwaway cloud computer.' }
 $ErrorActionPreference = 'Continue'
 New-Item -ItemType Directory -Force $Out | Out-Null; $Out = (Resolve-Path $Out).Path
@@ -24,7 +25,17 @@ function Save-Strip([string]$Name, $Window, [int]$Count, [int]$Pause = 3) {
   $i.Save("$Out\$Name.png"); $g.Dispose(); $i.Dispose()
 }
 function Test-Point([string]$What, [bool]$Ok) { if ($Ok) { "ok    $What" } else { "FAIL  $What"; $script:bad++ } }
-function Show-Windows { Get-Window | Where-Object { $_.Title -notmatch '^(Program Manager|Default IME|MSCTFIME UI)$' } | ForEach-Object { "      window: $($_.Title) ($($_.Program).exe)" } }
+function Show-Windows { Get-Window | Where-Object { $_.Title -notmatch '^(Program Manager|Default IME|MSCTFIME UI)$' } | ForEach-Object { "      window: $($_.Title) ($($_.Program).exe, $($_.Kind))" } }
+# The real window of the app. Its message box has the same title, but it is of another kind.
+function Wait-App([int]$Seconds = 60) {
+  for ($n = 0; $n -lt $Seconds * 2; $n++) { $w = Get-Window '^Soni Desktop$' | Where-Object { $_.Program -eq 'sonidesktop' -and $_.Kind -match '^FLUTTER_RUNNER' } | Select-Object -First 1; if ($w) { return $w }; Start-Sleep -Milliseconds 500 }
+}
+# Opens the app and looks whether its window comes. Gives the window in $main.
+function Test-App([string]$What, [string]$Program, [string]$Picture, [int]$More = 8) {
+  Start-Process $Program; $script:main = Wait-App; Start-Sleep $More; Save-Screen $Picture; Show-Windows
+  Get-Window '^Soni Desktop$' | Where-Object Kind -eq '#32770' | ForEach-Object { "      it says: $(Get-Words $_)" }
+  Test-Point $What ([bool]$script:main)
+}
 function Stop-App { Get-Process sonidesktop -ErrorAction SilentlyContinue | Where-Object MainWindowTitle | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2 }
 function Get-Report([string]$Name) { (Start-Process $help -ArgumentList '--report', "$Out\$Name.txt" -PassThru).WaitForExit(90000) | Out-Null; Get-Content "$Out\$Name.txt" }
 # The names to look for come from versions.env.
@@ -34,27 +45,28 @@ $old = $names -join '|'
 # Minimize only: one of these windows is the cloud computer's own runner.
 (New-Object -ComObject Shell.Application).MinimizeAll()
 
-'== double click on the installer'
 $here = "$env:TEMP\Soni-Desktop-Windows-install.exe"; Copy-Item $Installer $here
-Start-Process $here
-for ($n = 0; $n -lt 60 -and -not (Get-Process sonidesktop -ErrorAction SilentlyContinue | Where-Object MainWindowTitle); $n++) { Start-Sleep 1 }
-Start-Sleep 6; Save-Screen 'win-1-install-window'; Show-Windows
-Test-Point 'install window opens' ([bool](Get-Process sonidesktop -ErrorAction SilentlyContinue | Where-Object MainWindowTitle))
+if ($Part -ne 'live') {
+'== double click on the installer'
+Test-App 'install window opens' $here 'win-1-install-window'
 Get-Process sonidesktop -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 if ($Part -eq 'all') {
   # A browser adds (1) to the name of a second download.
-  $again = "$env:TEMP\Soni-Desktop-Windows-install (1).exe"; Copy-Item $Installer $again; Start-Process $again; Start-Sleep 10; Save-Screen 'win-1b-second-download'
+  $again = "$env:TEMP\Soni-Desktop-Windows-install (1).exe"; Copy-Item $Installer $again; Test-App 'a second download opens the window too' $again 'win-1b-second-download'
   $line = (Get-CimInstance Win32_Process -Filter "Name='sonidesktop.exe'" | Where-Object CommandLine -match '--install' | Select-Object -First 1).CommandLine; "      started with: $line"
-  Test-Point 'a second download opens the install window too' ([bool]$line)
+  Test-Point 'a second download opens it for installing' ([bool]$line)
   Get-Process sonidesktop -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 }
 
 # Starts a program while Windows refuses one of its files. There must be one message of the
-# program itself and no box of Windows, such as "sonidesktop.exe - Bad Image".
-function Test-Refused([string]$Program, [string]$What, [string]$Picture) {
-  Start-Process $Program; $w = Wait-Window '^Soni Desktop$' 25; Start-Sleep 3; Save-Screen $Picture; Show-Windows
+# program itself that names the right file, and no box of Windows, such as "sonidesktop.exe - Bad Image".
+function Test-Refused([string]$Program, [string]$File, [string]$What, [string]$Picture) {
+  Start-Process $Program; $w = $null
+  for ($n = 0; $n -lt 50 -and -not $w; $n++) { Start-Sleep -Milliseconds 500; $w = Get-Window '^Soni Desktop$' | Where-Object Kind -eq '#32770' | Select-Object -First 1 }
+  Start-Sleep 3; Save-Screen $Picture; Show-Windows
   $raw = @(Get-Window '(Bad Image|System Error|Application Error|Entry Point|has stopped)'); $words = if ($w) { Get-Words $w }; "      it says: $words"
   Test-Point "${What}: one clear message" ($words -match 'Windows error \d+' -and $words -match 'administrator')
+  Test-Point "${What}: it names $File" ($words -match [regex]::Escape($File))
   Test-Point "${What}: no error box of Windows" (-not $raw)
   $raw | ForEach-Object { [void](Push-Button $_ 'OK') }
   Get-Process sonidesktop, 'Soni-Desktop-Windows-install' -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq (Get-Process -Id $PID).SessionId } | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2
@@ -63,8 +75,9 @@ function Test-Refused([string]$Program, [string]$What, [string]$Picture) {
 $app = "$env:LOCALAPPDATA\sonidesktop"; $plugin = 'texture_rgba_renderer_plugin.dll'
 foreach ($file in $plugin, 'libsonidesktop.dll') {
   Copy-Item "$app\$file" "$env:TEMP\part.dll" -Force; [IO.File]::WriteAllBytes("$app\$file", (New-Object byte[] 4096))
-  Test-Refused "$app\sonidesktop.exe" "damaged $file" "win-1c-damaged-$file"
+  Test-Refused "$app\sonidesktop.exe" $file "damaged $file" "win-1c-damaged-$file"
   Copy-Item "$env:TEMP\part.dll" "$app\$file" -Force
+}
 }
 
 '== install'
@@ -98,28 +111,31 @@ function Set-Rule([string[]]$Files) {
   $r = Invoke-CimMethod -Namespace root\Microsoft\Windows\CI -ClassName PS_UpdateAndCompareCIPolicy -MethodName Update -Arguments @{ FilePath = $place }
   "      rule set, answer $($r.ReturnValue)"; Start-Sleep 3
 }
-'== a rule of Windows refuses a file, like Smart App Control does'
-Stop-App; Set-Rule "$dir\$plugin"
-$code = [SoniWindows]::Open("$dir\$plugin"); "      Windows opens the file with error $code"
+$code = 0
+if ($Part -ne 'live') {
+  '== a rule of Windows refuses a file, like Smart App Control does'
+  Stop-App; Set-Rule "$dir\$plugin"
+  $code = [SoniWindows]::Open("$dir\$plugin"); "      Windows opens the file with error $code"
+}
 if ($code -ne 0) {
-  Test-Refused $exe 'refused file, installed app' 'win-1d-refused-app'
-  Test-Refused $here 'refused file, installer' 'win-1e-refused-installer'
+  Test-Refused $exe $plugin 'refused file, installed app' 'win-1d-refused-app'
+  Test-Refused $here $plugin 'refused file, installer' 'win-1e-refused-installer'
   $p = Start-Process $here -ArgumentList '--silent-install' -PassThru; [void]$p.WaitForExit(60000)
   Test-Point "a silent installation stops with an error ($($p.ExitCode)) and changes nothing" ($p.HasExited -and $p.ExitCode -ne 0 -and (Get-Service SoniDesktop).Status -eq 'Running')
   $text = Get-Report 'report-refused'; $text | Where-Object { $_ -match 'PROBLEM|CHECK ' } | ForEach-Object { "      report: $($_.Trim())" }
   Test-Point 'the troubleshooter names the file and the reason' (($text -join "`n") -match "App files.*$([regex]::Escape($plugin))" -and ($text -join "`n") -match 'Blocked by Windows.*refused')
   Set-Rule @(); Test-Point 'without the rule Windows opens the file again' ([SoniWindows]::Open("$dir\$plugin") -eq 0)
-} else { 'skip  the rule does not work on this computer' }
+} elseif ($Part -ne 'live') { 'skip  the rule does not work on this computer' }
 
 '== open'
 function Get-Log { (Get-ChildItem "$env:APPDATA\SoniDesktop\log", "$env:WINDIR\ServiceProfiles\LocalService\AppData\Roaming\SoniDesktop\log", "$env:WINDIR\System32\config\systemprofile\AppData\Roaming\SoniDesktop\log" -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName -Raw }) -join "`n" }
-Start-Process $exe; Start-Sleep 15; Save-Screen 'win-2-main-window'; Show-Windows
-$main = Get-Window '^Soni Desktop$' | Select-Object -First 1; Test-Point 'main window opens' ([bool]$main)
-if ($Part -eq 'all') {
+Test-App 'main window opens' $exe 'win-2-main-window' 12
+if ($Part -ne 'refused') {
   # The server may refuse the address of a cloud computer. Then sign-on cannot be tried here.
   $m = [regex]::Match((Get-Log), 'start (?:udp|tcp): ([\w.-]+):(\d+)'); $open = $false
   if ($m.Success) { $c = New-Object Net.Sockets.TcpClient; $open = try { $c.ConnectAsync($m.Groups[1].Value, [int]$m.Groups[2].Value).Wait(8000) } catch { $false }; $c.Dispose() }
   "      this computer can reach the ID server: $open"
+  if ($Part -eq 'live' -and -not $open) { 'STOP  The address of this cloud computer is not on the list of the server. Start this test again.'; exit 1 }
   # Only an answer of the server counts as proof.
   $proof = 'Latency of [\w.-]+:\d+: |request_pk received|keep_alive: \d+ms'
   for ($n = 0; $open -and $n -lt 60 -and (Get-Log) -notmatch $proof; $n++) { Start-Sleep 1 }
@@ -130,6 +146,7 @@ if ($Part -eq 'all') {
     Remove-NetFirewallRule -DisplayName 'try cut'; Save-Strip 'win-3c-light-back' $main 12
   }
 
+  if ($Part -eq 'all') {
   '== troubleshooter'
   $text = Get-Report 'report'; $text | ForEach-Object { "      $_" }
   Test-Point 'it sees the app and the service' (@($text -match 'OK +(App files|Background service|Windows Firewall)').Count -eq 3)
@@ -138,19 +155,21 @@ if ($Part -eq 'all') {
   Stop-Service SoniDesktop -Force -ErrorAction SilentlyContinue; Set-Service SoniDesktop -StartupType Disabled
   netsh advfirewall firewall delete rule name=all program="$exe" | Out-Null
   Remove-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Policies\System' SoftwareSASGeneration -ErrorAction SilentlyContinue
-  Start-Process $exe; Start-Sleep 22; Save-Screen 'win-3d-service-stopped'; Stop-App
+  Test-App 'main window opens without the service' $exe 'win-3d-service-stopped' 18; Stop-App
   Get-Report 'report-broken' | Where-Object { $_ -match 'PROBLEM|CHECK ' } | ForEach-Object { "      broken: $($_.Trim())" }
   Start-Process $help; $w = Wait-Window '^Soni Desktop Troubleshooter$'
-  for ($n = 0; $n -lt 30 -and -not ([SoniWindows]::All($w.Handle) | Where-Object { $_.Title -eq 'Start' -or $_.Title -eq 'Switch on' }); $n++) { Start-Sleep 1 }
-  Start-Sleep 3; Save-Screen 'win-4-troubleshooter-problems'
-  Test-Point 'Fix problems can be pressed' (Push-Button $w 'Fix problems')
+  # The buttons are grey while it checks and while it repairs.
+  $ready = Wait-Button $w 'Check again' 120; Save-Screen 'win-4-troubleshooter-problems'
+  Test-Point 'Fix problems can be pressed' ([bool]$ready -and (Push-Button $w 'Fix problems'))
   for ($n = 0; $n -lt 60 -and (Get-Service SoniDesktop).Status -ne 'Running'; $n++) { Start-Sleep 1 }
-  Start-Sleep 25; Save-Screen 'win-5-troubleshooter-after'
+  Test-Point 'it ends the repair and checks again' ([bool](Wait-Button $w 'Check again' 120)); Save-Screen 'win-5-troubleshooter-after'
   Get-Process SoniDesktopTroubleshooter -ErrorAction SilentlyContinue | Stop-Process -Force
   $text = Get-Report 'report-after'; $text | ForEach-Object { "      after: $_" }
   Test-Point 'it repaired the service, the firewall and Ctrl + Alt + Del' ((Get-Service SoniDesktop).Status -eq 'Running' -and (Get-Service SoniDesktop).StartType -eq 'Automatic' -and @($text -match 'OK +(Background service|Windows Firewall|Ctrl \+ Alt \+ Del)').Count -eq 3)
+  if ($code -ne 0) { Test-Point 'an old entry about a refused file is only information' (($text -join "`n") -match 'INFO +Blocked by Windows.*opens all files') }
   if ((Get-Service SoniDesktop).Status -ne 'Running') { Set-Service SoniDesktop -StartupType Automatic; Start-Service SoniDesktop }
   Start-Process $exe; Start-Sleep 8
+  }
 
   # These take minutes, so they run beside the rest.
   $search = Start-Job -ArgumentList $dir, $old, $names {
@@ -159,10 +178,10 @@ if ($Part -eq 'all') {
     foreach ($r in 'HKLM\Software', 'HKLM\System\CurrentControlSet\Services', 'HKCU\Software') { foreach ($w in $names) { reg query $r /s /f $w 2>$null | Where-Object { $_ -match $old } | ForEach-Object { "registry: $_" } } }
   }
 
-  if ($env:SONI_TRY_PASSWORD -and $Other) {
+  if ($env:SONI_TRY_PASSWORD -and $Other -and $open) {
     '== the command line of another computer, typing fast'
     Start-Process $exe -ArgumentList '--terminal', $Other, '--password', $env:SONI_TRY_PASSWORD
-    $w = Wait-Window "^$Other(@\S+)? - Soni Desktop" 40; Start-Sleep 9; Save-Screen 'win-7-command-line'; Test-Point 'the window opens' ([bool]$w); $tries = 0
+    $w = Wait-Window "^$Other(@\S+)? - Soni Desktop" 60; Start-Sleep 9; Save-Screen 'win-7-command-line'; Test-Point 'the window opens' ([bool]$w); $tries = 0
     # Sends the text into a file there and reads its fingerprint back through the clipboard.
     function Test-Typing([string]$What, [string]$Text, [scriptblock]$Type) {
       $script:tries++; $Text = "$Text $script:tries"; Push-Point $w; Send-Text "cat > /tmp/try.txt`n" 60; Start-Sleep 1; & $Type "$Text`n"; Start-Sleep 1; Send-Together 0x11 0x44; Start-Sleep 1
@@ -180,15 +199,19 @@ if ($Part -eq 'all') {
     Stop-App; Start-Process $exe; Start-Sleep 8
   }
 
-  if ($Wait -gt 0 -and $env:SONI_TRY_PASSWORD) {
+  if ($Wait -gt 0 -and $env:SONI_TRY_PASSWORD -and $open) {
     '== a helper connects'
     Test-Point 'the service serves the connection' ((Get-Service SoniDesktop).Status -eq 'Running')
     & $exe --password $env:SONI_TRY_PASSWORD | Out-Null
+    # An administrator of this computer, for PowerShell as administrator.
+    New-LocalUser sonitest -Password (ConvertTo-SecureString $env:SONI_TRY_PASSWORD -AsPlainText -Force) | Out-Null; Add-LocalGroupMember Administrators sonitest
     "      waiting $Wait minutes on $env:COMPUTERNAME"
     $end = (Get-Date).AddMinutes($Wait); $n = 0
     while ((Get-Date) -lt $end -and -not (Test-Path "$env:PUBLIC\done.txt")) { Start-Sleep 20; $n++; Save-Screen ("win-6-helper-{0:00}" -f $n) }
-    Get-Content "$env:PUBLIC\soni-try.txt" -ErrorAction SilentlyContinue | ForEach-Object { "      from the helper: $_" }
-    Test-Point 'the helper used PowerShell' (Test-Path "$env:PUBLIC\soni-try.txt")
+    foreach ($kind in @('soni-try', 'PowerShell'), @('soni-try-admin', 'PowerShell as administrator'), @('soni-try-typed', 'the keyboard on this screen')) {
+      Get-Content "$env:PUBLIC\$($kind[0]).txt" -ErrorAction SilentlyContinue | ForEach-Object { "      $($kind[1]): $_" }
+      Test-Point "the helper used $($kind[1])" (Test-Path "$env:PUBLIC\$($kind[0]).txt")
+    }
   }
   $id = (& $exe --get-id | Out-String).Trim(); Test-Point 'the computer has an ID' ($id -match '^\d{6,}$')
   $text = Get-Log; $text -split "`n" | Where-Object { $_ -match 'rendezvous_mediator|ERROR|WARN' } | Select-Object -First 40 | ForEach-Object { "      log: $($_.Trim())" }

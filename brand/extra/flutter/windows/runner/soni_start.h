@@ -39,6 +39,34 @@ inline void SayCannotStart(const std::wstring& part, DWORD error) {
                 MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
 }
 
+// One plugin needs others. When Windows refuses one of those, the plugin that
+// needs it fails too, and only with "not found". So every file is opened once
+// more on its own, without the files it needs, to name the right one.
+inline void FindRefusedPart(const std::wstring& folder, std::wstring* part,
+                            DWORD* error) {
+  std::wistringstream parts(WINDOW_PARTS);
+  std::wstring one;
+  while (std::getline(parts, one, L'/')) {
+    const HMODULE file = ::LoadLibraryExW((folder + one).c_str(), nullptr,
+                                          DONT_RESOLVE_DLL_REFERENCES);
+    if (!file) {
+      *error = ::GetLastError();
+      *part = one;
+      return;
+    }
+    ::FreeLibrary(file);
+  }
+}
+
+// By now the core has told Windows to look for files in its own system folder
+// only, which keeps planted files out. One plugin needs others from the folder
+// of the app, so that folder is named here for each of them.
+inline bool LoadPart(const std::wstring& file) {
+  return ::LoadLibraryExW(file.c_str(), nullptr,
+                          LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
+                              LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) != nullptr;
+}
+
 // WINDOW_PARTS comes from windows/CMakeLists.txt: file names with "/" between.
 inline bool LoadWindowParts(bool say) {
   std::wstring folder(32768, L'\0');
@@ -48,9 +76,10 @@ inline bool LoadWindowParts(bool say) {
   std::wistringstream parts(WINDOW_PARTS);
   std::wstring part;
   while (std::getline(parts, part, L'/')) {
-    if (!::LoadLibraryW((folder + part).c_str())) {
-      const DWORD error = ::GetLastError();
+    if (!LoadPart(folder + part)) {
+      DWORD error = ::GetLastError();
       if (say) {
+        FindRefusedPart(folder, &part, &error);
         SayCannotStart(part, error);
       }
       return false;

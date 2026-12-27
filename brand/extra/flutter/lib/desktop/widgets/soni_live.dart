@@ -10,6 +10,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/widgets/soni_dot.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/remote_page.dart';
 import 'package:flutter_hbb/desktop/pages/terminal_page.dart';
@@ -247,6 +248,9 @@ class _MainLiveState extends State<MainLive> {
         final long = DateTime.now().difference(since).inSeconds >= 15;
         state = number < 0 || long ? LiveState.lost : LiveState.waiting;
       }
+      // With the service off this window still asks the server itself.
+      dotsAreTrue.value =
+          state == LiveState.connected || state == LiveState.off;
       final fresh = state == LiveState.connected &&
           seen >= 0 &&
           (old.seenMs < 0 || seen < old.seenMs);

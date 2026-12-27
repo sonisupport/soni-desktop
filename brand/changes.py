@@ -12,6 +12,8 @@ are in the folder extra. Each entry: file, old text, new text, how often.
 WORDS = "import 'package:flutter_hbb/common/widgets/soni_words.dart';\n"
 LIVE = "import 'package:flutter_hbb/desktop/widgets/soni_live.dart';\n"
 PERMISSIONS = "import 'package:flutter_hbb/desktop/widgets/soni_permissions.dart';\n"
+NEW_SHELL = "import 'package:flutter_hbb/common/widgets/soni_new_shell.dart';\n"
+DOT = "import 'package:flutter_hbb/common/widgets/soni_dot.dart';\n"
 CONSTS = "import 'package:flutter_hbb/consts.dart';\n"
 
 # What a message of the base program says in plain words. The program itself
@@ -129,12 +131,14 @@ def changes(name):
     window = 'flutter/windows/runner/main.cpp'
     connect = 'flutter/lib/desktop/pages/connection_page.dart'
     card = 'flutter/lib/common/widgets/peer_card.dart'
+    cards = 'flutter/lib/common/widgets/peers_view.dart'
     toolbar = 'flutter/lib/common/widgets/toolbar.dart'
     home = 'flutter/lib/desktop/pages/desktop_home_page.dart'
     tabs = 'flutter/lib/desktop/pages/desktop_tab_page.dart'
     remote = 'flutter/lib/desktop/pages/remote_tab_page.dart'
     shell = 'flutter/lib/desktop/pages/terminal_tab_page.dart'
     typing = 'flutter/lib/models/terminal_model.dart'
+    page = 'flutter/lib/desktop/pages/terminal_page.dart'
     install = 'flutter/lib/desktop/pages/install_page.dart'
     model = 'flutter/lib/models/model.dart'
     common = 'flutter/lib/common.dart'
@@ -324,6 +328,12 @@ def changes(name):
          "          ? '${translate(text)}\\n\\n$kTriesAgain'\n          : text;\n"
          "      msgBox(sessionId, type, title, shown, link, dialogManager,\n"
          "          hasCancel: hasCancel,\n          reconnect: hasRetry ? reconnect : null,\n", 1),
+        # This message comes instead of the "Connecting" box, not on top of it.
+        (model, "    dialogManager.show(tag: '$sessionId-$type', (setState, close, context) {\n"
+         "      onClose() {\n        closeConnection();\n        close();\n",
+         "    dialogManager.dismissAll();\n"
+         "    dialogManager.show(tag: '$sessionId-$type', (setState, close, context) {\n"
+         "      onClose() {\n        closeConnection();\n        close();\n", 1),
         (model, '      _reconnects *= 2;\n',
          '      _reconnects = min(_reconnects * 2, kLongestPause);\n', 1),
         # A Reconnect by hand left the countdown running, which then cut the new connection.
@@ -345,6 +355,78 @@ def changes(name):
          '  String translateText(String text) {\n    text = plainReason(text);\n', 1),
         (common, '      SelectableText(gFFI.userModel.networkError.value,\n',
          '      SelectableText(plainReason(gFFI.userModel.networkError.value),\n', 1),
+        # "OK" and the Enter key closed the whole window while the connection was tried
+        # again. A person who types in a frozen command line presses Enter easily.
+        (common, """  if (type != "connecting" && type != "success" && !type.contains("nook")) {
+    hasOk = true;
+    late final Widget btn;
+""", """  // While the connection is tried again, Enter tries at once. It must not close the
+  // window, because this message can show up while a person types.
+  final triesAgain = reconnect != null &&
+      title == "Connection Error" &&
+      reconnectTimeout != null;
+  VoidCallback? tryNow;
+  if (type != "connecting" && type != "success" && !type.contains("nook")) {
+    hasOk = true;
+    late final Widget btn;
+""", 1),
+        (common, """      btn = dialogButton('OK', onPressed: submit);
+""", """      btn = dialogButton(triesAgain ? 'Close' : 'OK',
+          onPressed: submit, isOutline: triesAgain);
+""", 1),
+        (common, """    final enabled = true.obs;
+    final button = Obx(() => _CountDownButton(
+          text: 'Reconnect',
+          second: reconnectTimeout,
+          onPressed: enabled.isTrue
+              ? () {
+                  // Disable the button
+                  enabled.value = false;
+                  reconnect(dialogManager, sessionId, false);
+                }
+              : null,
+        ));
+    buttons.insert(0, button);
+""", """    final enabled = true.obs;
+    tryNow = () {
+      if (enabled.isFalse) return;
+      // Disable the button
+      enabled.value = false;
+      reconnect(dialogManager, sessionId, false);
+    };
+    final button = Obx(() => _CountDownButton(
+          text: 'Reconnect',
+          second: reconnectTimeout,
+          isOutline: false,
+          onPressed: enabled.isTrue ? tryNow : null,
+        ));
+    buttons.add(button);
+""", 1),
+        (common, '      onSubmit: hasOk ? submit : null,\n',
+         '      onSubmit: tryNow ?? (hasOk ? submit : null),\n', 1),
+        (common, """    this.submitOnTimeout = false,
+  }) : super(key: key);
+""", """    this.submitOnTimeout = false,
+    this.isOutline = true,
+  }) : super(key: key);
+""", 1),
+        (common, """  final bool submitOnTimeout;
+
+  @override
+  State<_CountDownButton> createState() => _CountDownButtonState();
+""", """  final bool submitOnTimeout;
+  final bool isOutline;
+
+  @override
+  State<_CountDownButton> createState() => _CountDownButtonState();
+""", 1),
+        (common, """      '${translate(widget.text)} (${_countdownSeconds}s)',
+      onPressed: widget.onPressed,
+      isOutline: true,
+""", """      '${translate(widget.text)} (${_countdownSeconds}s)',
+      onPressed: widget.onPressed,
+      isOutline: widget.isOutline,
+""", 1),
         (signin, '"Unknown Error: $err"', 'plainReason("Unknown Error: $err")', 2),
         (signin, "import 'package:flutter_hbb/common/hbbs/hbbs.dart';\n",
          "import 'package:flutter_hbb/common/hbbs/hbbs.dart';\n" + WORDS, 1),
@@ -388,6 +470,33 @@ def changes(name):
          '              _buildAddButton(),\n            ],\n          ),\n', 1),
 
         # ------------------------------------------------ 2. permissions
+        # The dots on the cards of the computers are live too: grey while this computer has no
+        # connection, and a window beside others keeps asking.
+        (card, """Widget getOnline(double rightPadding, bool online) {
+  return Tooltip(
+      message: translate(online ? 'Online' : 'Offline'),
+      waitDuration: const Duration(seconds: 1),
+      child: Padding(
+          padding: EdgeInsets.fromLTRB(0, 4, rightPadding, 4),
+          child: CircleAvatar(
+              radius: 3, backgroundColor: online ? Colors.green : kColorWarn)));
+}
+""", """Widget getOnline(double rightPadding, bool online) =>
+    onlineDot(rightPadding, online);
+""", 1),
+        (cards, CONSTS, DOT + CONSTS, 1),
+        (cards, """          final skipIfNotActive = skipIfIsWeb || skipIfMobile || !_isActive;
+          if (!skipIfNotActive && (_queryCount < _maxQueryCount || !p)) {
+            if (now.difference(_lastQueryTime) >= _queryInterval) {
+              if (_curPeers.isNotEmpty) {
+""", """          final beside = isDesktop && !p && !_isActive;
+          final skipIfNotActive =
+              skipIfIsWeb || skipIfMobile || (!_isActive && !beside);
+          if (!skipIfNotActive && (_queryCount < _maxQueryCount || !p)) {
+            if (now.difference(_lastQueryTime) >=
+                (beside ? kQuietAsk : _queryInterval)) {
+              if (_curPeers.isNotEmpty && !(beside && await nobodyLooks())) {
+""", 1),
         (home, "import 'package:flutter_hbb/desktop/widgets/update_progress.dart';\n",
          PERMISSIONS + "import 'package:flutter_hbb/desktop/widgets/update_progress.dart';\n", 1),
         (home, MAC_CARDS, '      return const SoniMacPermissions();\n', 1),
@@ -433,7 +542,7 @@ def changes(name):
                   child: ElevatedButton(
 """, 1),
         (card, "import 'package:flutter_hbb/common/widgets/dialog.dart';\n",
-         "import 'package:flutter_hbb/common/widgets/dialog.dart';\n" + WORDS, 1),
+         "import 'package:flutter_hbb/common/widgets/dialog.dart';\n" + DOT + WORDS, 1),
         (card, "              ? '${translate(title)} (beta)'\n",
          '              ? shellName(peer.platform, admin: isTerminalRunAsAdmin)\n', 1),
         (card, "      '${translate('Terminal')} (beta)',\n", '      shellName(peer.platform),\n', 1),
@@ -464,6 +573,16 @@ def changes(name):
   // What was typed and waits for the call before it, so that the order stays.
   final _typed = StringBuffer();
   bool _sending = false;
+
+  /// The old command line was closed while the connection was gone.
+  final isNewShell = ValueNotifier<bool>(false);
+  Timer? _newShellTimer;
+
+  void hideNewShell() {
+    _newShellTimer?.cancel();
+    _newShellTimer = null;
+    isNewShell.value = false;
+  }
 """, 1),
         (typing, """      // Send user input to remote terminal
       try {
@@ -512,6 +631,68 @@ def changes(name):
     _inputBuffer.clear();
     if (data.isNotEmpty) await _sendInputPayload(data);
 """, 1),
+        # The other computer closes a command line that lost its connection. Say so
+        # when the window comes back with a new one.
+        (typing, "import 'package:flutter_hbb/common.dart';\n",
+         "import 'package:flutter_hbb/common.dart';\n" + NEW_SHELL, 1),
+        (typing, """    // away. Stop before reading or clearing widget-owned modifier state.
+    if (_disposed) return;
+""", """    // away. Stop before reading or clearing widget-owned modifier state.
+    if (_disposed) return;
+
+    // Whoever goes on typing has seen the notice. Codes are often answers that
+    // the window gives by itself.
+    if (isNewShell.value && !data.startsWith('\\x1b')) {
+      _newShellTimer ??= Timer(const Duration(seconds: 10), hideNewShell);
+    }
+""", 1),
+        (typing, """    if (success) {
+      _terminalOpened = true;
+""", """    if (success) {
+      if (_terminalOpened && !message.startsWith('Reconnected')) {
+        startNewShell(terminal);
+        hideNewShell();
+        isNewShell.value = true;
+      }
+      _terminalOpened = true;
+""", 1),
+        (typing, """    _disposed = true;
+    terminal.onOutput = null;
+""", """    _disposed = true;
+    _newShellTimer?.cancel();
+    isNewShell.dispose();
+    terminal.onOutput = null;
+""", 1),
+        (page, "import 'package:flutter_hbb/common.dart';\n",
+         "import 'package:flutter_hbb/common.dart';\n" + NEW_SHELL, 1),
+        (page, """      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+""", """      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      body: NewShellNotice(
+        shown: _terminalModel.isNewShell,
+        onClose: _terminalModel.hideNewShell,
+        child: _buildTerminal(),
+      ),
+    );
+  }
+
+  Widget _buildTerminal() {
+    return LayoutBuilder(
+        builder: (context, constraints) {
+""", 1),
+        (page, """            },
+          );
+        },
+      ),
+    );
+  }
+""", """            },
+          );
+        },
+    );
+  }
+""", 1),
         # The tests of the base program know the new button and the new words.
         ('flutter/test/remote_id_autocomplete_test.dart',
          "  bool mainIsOptionFixed({required String key, dynamic hint}) => false;\n",
@@ -525,6 +706,11 @@ def changes(name):
          ''.join(f'        ("{old}", "{new}"),\n' for old, new in PLAIN_WORDS)
          + '    ].iter().cloned().collect();\n', 1),
         # "... install (1).exe" is the installer too.
+        # The password questions of macOS in plain words.
+        ('src/platform/privileges_scripts/install.scpt', ' wants to install daemon and agent"',
+         ' wants to add its background service, which keeps this Mac reachable."', 1),
+        ('src/platform/privileges_scripts/uninstall.scpt', ' wants to unload daemon"',
+         ' wants to remove its background service."', 1),
         ('src/common.rs', 'name.to_lowercase().ends_with("install.exe")',
          'std::path::Path::new(name)\n            .file_name()\n'
          '            .is_some_and(|n| n.to_string_lossy().to_lowercase().contains("install"))', 1),

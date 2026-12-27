@@ -37,7 +37,7 @@ class _SoniMacPermissionsState extends State<SoniMacPermissions>
     _Need.control: 'Accessibility',
     _Need.keyboard: 'Input Monitoring',
     _Need.microphone: 'Microphone',
-    _Need.service: 'Background service',
+    _Need.service: 'Background',
   };
 
   static const _reasons = {
@@ -45,7 +45,8 @@ class _SoniMacPermissionsState extends State<SoniMacPermissions>
     _Need.control: 'So that others can use mouse and keyboard here',
     _Need.keyboard: 'So that your keys reach the other computer',
     _Need.microphone: 'For voice calls',
-    _Need.service: 'Keeps this Mac reachable. Asks for the Mac password',
+    _Need.service:
+        'A background service keeps this Mac reachable. Asks for the Mac password',
   };
 
   @override

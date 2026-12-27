@@ -294,7 +294,14 @@ namespace SoniTroubleshooter
         {
             if (!App.Installed) { online.Set(State.Info, "Soni Desktop is not installed here."); return; }
             ComputerId = App.Id();
-            if (ComputerId == null) { online.Set(State.Bad, "The app does not give its ID. Repair or reinstall it.", "install", "Reinstall"); return; }
+            if (ComputerId == null)
+            {
+                // Without its files the app cannot answer. Then the files are what needs repair.
+                for (int i = 0; i < 150 && files.State == State.Busy; i++) Thread.Sleep(100);
+                if (files.State == State.Bad) online.Set(State.Bad, "The app cannot start on this computer, so nobody can connect to it. Look at App files below.");
+                else online.Set(State.Bad, "The app does not give its ID. Repair or reinstall it.", "install", "Reinstall");
+                return;
+            }
             bool? seen = null;
             for (int i = 0; i < 2 && seen != true; i++) { if (i > 0) Thread.Sleep(6000); try { seen = Seen(ComputerId); } catch (Exception e) { Trace.WriteLine(e); } }
             if (seen == true) online.Set(State.Good, "The server sees this computer. ID " + ComputerId);
@@ -408,7 +415,10 @@ namespace SoniTroubleshooter
             catch (UnauthorizedAccessException) { blocked.Set(State.Info, "The Windows log could not be read with this account."); return; }
             if (names.Count == 0) { blocked.Set(State.Good, "Nothing blocked in the last 14 days"); return; }
             string list = string.Join(", ", names.GetRange(0, Math.Min(3, names.Count)).ToArray()) + (names.Count > 3 ? " and " + (names.Count - 3) + " more" : "");
-            blocked.Set(State.Bad, "Windows refused " + list + ", last on " + last.ToString("MMMM d, h:mm tt", System.Globalization.CultureInfo.InvariantCulture) + ". Tell your administrator.");
+            // The log keeps old entries. They are no problem any more when Windows opens all files now.
+            for (int i = 0; i < 150 && files.State == State.Busy; i++) Thread.Sleep(100);
+            bool over = files.State == State.Good;
+            blocked.Set(over ? State.Info : State.Bad, "Windows refused " + list + ", last on " + last.ToString("MMMM d, h:mm tt", System.Globalization.CultureInfo.InvariantCulture) + ". " + (over ? "It opens all files of the app now." : "Tell your administrator."));
         }
 
         void Service()
