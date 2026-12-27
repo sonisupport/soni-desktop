@@ -11,6 +11,7 @@ Server settings come from the environment, so that they are not in this script:
   SONI_ID_SERVER, SONI_RELAY_SERVER, SONI_API_SERVER, SONI_SERVER_KEY
 The script stops when a patch point is not exactly as expected.
 """
+import importlib.util
 import os
 import re
 import shutil
@@ -28,7 +29,9 @@ NOTICE = f'''{NAME}
 
 This program is a modified version of free software.
 Copyright (C) Purslane Tech Pte. Ltd. and its contributors.
-Modified by {MAKER}, December 2026: name, icons, server settings and links.
+Modified by {MAKER}, December 2026: name, icons, server settings and links,
+a live connection light, one list with all permissions, PowerShell buttons,
+clear messages instead of Windows error boxes, and a troubleshooter.
 
 It is distributed under the GNU Affero General Public License, version 3,
 in the hope that it will be useful, but WITHOUT ANY WARRANTY.
@@ -124,6 +127,14 @@ WHY_LINK = """          TextButton(
             ),
           ).marginOnly(bottom: 6),
 """
+
+
+def own_changes():
+    """The list in changes.py. This script runs without a search path for modules."""
+    spec = importlib.util.spec_from_file_location('changes', os.path.join(HERE, 'changes.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.changes(NAME)
 
 
 def specials(cfg):
@@ -499,7 +510,7 @@ def main():
         sys.exit('This is not a clean upstream checkout.')
 
     problems = []
-    for name, old, new, count in specials(cfg):
+    for name, old, new, count in specials(cfg) + own_changes():
         name, old, new = orig(name), orig(old), orig(new)
         path = os.path.join(root, name)
         text = read(path).decode('utf-8')
@@ -532,18 +543,20 @@ def main():
 
     write(os.path.join(root, 'NOTICE.txt'), NOTICE.encode())
 
-    icons = os.path.join(HERE, 'icons')
-    copied = 0
-    for folder, _, names in os.walk(icons):
-        for n in names:
-            src = os.path.join(folder, n)
-            rel = os.path.relpath(src, icons)
-            dest = os.path.join(root, rel)
-            if not os.path.isfile(dest):
-                sys.exit(f'icon target does not exist: {rel}')
-            shutil.copyfile(src, dest)
-            copied += 1
-    print(f'files changed: {changed}, renamed: {len(renamed)}, icons: {copied}')
+    # Icons replace a file. The files in extra are new.
+    copied = {'icons': 0, 'extra': 0}
+    for part in copied:
+        start = os.path.join(HERE, part)
+        for folder, _, names in os.walk(start):
+            for n in names:
+                src = os.path.join(folder, n)
+                rel = os.path.relpath(src, start)
+                dest = os.path.join(root, rel)
+                if os.path.isfile(dest) != (part == 'icons'):
+                    sys.exit(f'{part}: the target is not as expected: {rel}')
+                shutil.copyfile(src, dest)
+                copied[part] += 1
+    print(f'files changed: {changed}, renamed: {len(renamed)}, icons: {copied["icons"]}, new files: {copied["extra"]}')
     for r in renamed:
         print('  renamed', r)
 

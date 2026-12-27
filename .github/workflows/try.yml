@@ -13,6 +13,9 @@ on:
       run:
         description: Number of the build run that holds the installer
         required: true
+      wait:
+        description: Minutes to stay, so that a helper can connect (Windows)
+        default: "0"
 
 permissions:
   actions: read
@@ -22,7 +25,7 @@ jobs:
   windows:
     if: inputs.what == 'windows'
     runs-on: windows-2022
-    timeout-minutes: 15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { persist-credentials: false, path: kit }
@@ -30,7 +33,10 @@ jobs:
         with: { name: soni-desktop-windows, path: in, run-id: "${{ inputs.run }}", github-token: "${{ github.token }}" }
       - name: Install, open and remove
         shell: powershell
-        run: .\kit\ci\try-windows.ps1 -Installer (Resolve-Path in\Soni-Desktop-Windows-install.exe) -Out pictures
+        env:
+          SONI_TRY_PASSWORD: ${{ secrets.SONI_TRY_PASSWORD }}
+          WAIT: ${{ inputs.wait }}
+        run: .\kit\ci\try-windows.ps1 -Installer (Resolve-Path in\Soni-Desktop-Windows-install.exe) -Out pictures -Wait ([int]$env:WAIT)
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with: { name: pictures, path: pictures, retention-days: 1 }

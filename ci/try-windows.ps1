@@ -1,5 +1,7 @@
 # Tries the Windows installer on a throwaway computer. Never run this on your own computer.
-param([Parameter(Mandatory)][string]$Installer, [string]$Out = 'pictures')
+# With -Wait it stays for some minutes, so that a real helper can connect to it. The password
+# for that comes from SONI_TRY_PASSWORD.
+param([Parameter(Mandatory)][string]$Installer, [string]$Out = 'pictures', [int]$Wait = 0)
 if (-not $env:GITHUB_ACTIONS) { throw 'Only for a throwaway cloud computer.' }
 $ErrorActionPreference = 'Continue'
 New-Item -ItemType Directory -Force $Out | Out-Null; $Out = (Resolve-Path $Out).Path
@@ -26,6 +28,19 @@ for ($n = 0; $n -lt 60 -and -not (Get-Process sonidesktop -ErrorAction SilentlyC
 Start-Sleep 6; Save-Screen 'win-1-install-window'; Get-Titles
 Test-Point 'install window opens' ([bool](Get-Process sonidesktop -ErrorAction SilentlyContinue | Where-Object MainWindowTitle))
 Get-Process sonidesktop -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+# A browser adds (1) to the name of a second download.
+$again = "$env:TEMP\Soni-Desktop-Windows-install (1).exe"; Copy-Item $Installer $again; Start-Process $again; Start-Sleep 10; Save-Screen 'win-1b-second-download'
+$line = (Get-CimInstance Win32_Process -Filter "Name='sonidesktop.exe'" | Where-Object CommandLine -match '--install' | Select-Object -First 1).CommandLine; "      started with: $line"
+Test-Point 'a second download opens the install window too' ([bool]$line)
+Get-Process sonidesktop -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+
+'== a file that Windows refuses'
+$app = "$env:LOCALAPPDATA\sonidesktop"; $part = "$app\texture_rgba_renderer_plugin.dll"
+if (Test-Path $part) {
+  Copy-Item $part "$env:TEMP\part.dll"; [IO.File]::WriteAllBytes($part, (New-Object byte[] 4096))
+  $p = Start-Process "$app\sonidesktop.exe" -PassThru; Start-Sleep 5; Save-Screen 'win-1c-damaged-file'
+  Get-Process sonidesktop -ErrorAction SilentlyContinue | Stop-Process -Force; Copy-Item "$env:TEMP\part.dll" $part -Force
+}
 
 '== install'
 Start-Process $here -ArgumentList '--silent-install'
@@ -52,6 +67,43 @@ if ($m.Success) { $c = New-Object Net.Sockets.TcpClient; $open = try { $c.Connec
 $proof = 'Latency of [\w.-]+:\d+: |request_pk received|keep_alive: \d+ms'
 for ($n = 0; $open -and $n -lt 60 -and (Get-Log) -notmatch $proof; $n++) { Start-Sleep 1 }
 if ($open) { Start-Sleep 5; Save-Screen 'win-3-main-window-later' }
+
+'== troubleshooter'
+$help = "$dir\SoniDesktopTroubleshooter.exe"
+Test-Point 'troubleshooter is installed' (Test-Path $help)
+Test-Point 'troubleshooter is in the Start menu' ([bool]($links | Where-Object Name -match 'Troubleshooter'))
+(Start-Process $help -ArgumentList '--report', "$Out\report.txt" -PassThru).WaitForExit(90000) | Out-Null
+Get-Content "$Out\report.txt" | ForEach-Object { "      $_" }
+Test-Point 'it sees the app and the service' (@(Select-String -Path "$Out\report.txt" -Pattern 'OK +(App files|Background service|Windows Firewall)').Count -eq 3)
+Get-Process sonidesktop -ErrorAction SilentlyContinue | Where-Object MainWindowTitle | Stop-Process -Force
+# Break three things and let it repair them.
+Stop-Service SoniDesktop -Force -ErrorAction SilentlyContinue; Set-Service SoniDesktop -StartupType Disabled
+netsh advfirewall firewall delete rule name=all program="$exe" | Out-Null
+(Start-Process $help -ArgumentList '--report', "$Out\report-broken.txt" -PassThru).WaitForExit(90000) | Out-Null
+Get-Content "$Out\report-broken.txt" | Where-Object { $_ -match 'PROBLEM|CHECK ' } | ForEach-Object { "      broken: $($_.Trim())" }
+$p = Start-Process $help -PassThru; Start-Sleep 25; Save-Screen 'win-4-troubleshooter-problems'
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+function Push-Button([string]$Name) {
+  $c = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), $Name
+  $b = [Windows.Automation.AutomationElement]::FromHandle((Get-Process -Id $p.Id).MainWindowHandle).FindFirst('Descendants', $c)
+  if ($b) { $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() } else { "      no button $Name" }
+}
+Push-Button 'Fix problems'; Start-Sleep 35; Save-Screen 'win-5-troubleshooter-after'
+Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+(Start-Process $help -ArgumentList '--report', "$Out\report-after.txt" -PassThru).WaitForExit(90000) | Out-Null
+Get-Content "$Out\report-after.txt" | ForEach-Object { "      after: $_" }
+Test-Point 'it repaired the service and the firewall' ((Get-Service SoniDesktop).Status -eq 'Running' -and @(Select-String -Path "$Out\report-after.txt" -Pattern 'OK +(Background service|Windows Firewall)').Count -eq 2)
+Start-Process $exe; Start-Sleep 5
+
+if ($Wait -gt 0 -and $env:SONI_TRY_PASSWORD) {
+  '== a helper connects'
+  & $exe --password $env:SONI_TRY_PASSWORD | Out-Null
+  "      waiting $Wait minutes on $env:COMPUTERNAME"
+  $end = (Get-Date).AddMinutes($Wait); $n = 0
+  while ((Get-Date) -lt $end -and -not (Test-Path "$env:PUBLIC\done.txt")) { Start-Sleep 20; $n++; Save-Screen ("win-6-helper-{0:00}" -f $n) }
+  Get-Content "$env:PUBLIC\soni-try.txt" -ErrorAction SilentlyContinue | ForEach-Object { "      from the helper: $_" }
+  Test-Point 'the helper used PowerShell' (Test-Path "$env:PUBLIC\soni-try.txt")
+}
 $ids = (Get-Process sonidesktop -ErrorAction SilentlyContinue).Id
 Test-Point 'main window opens' ([bool](Get-Process sonidesktop -ErrorAction SilentlyContinue | Where-Object MainWindowTitle))
 $id = (& $exe --get-id | Out-String).Trim(); Test-Point 'the computer has an ID' ($id -match '^\d{6,}$')

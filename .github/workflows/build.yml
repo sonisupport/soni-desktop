@@ -94,7 +94,10 @@ jobs:
           git checkout -q ecd8d6a139eee76845ea66423fb739af450fda90
           sed -i "s/${UPSTREAM_NAME}PrivacyWindow/SoniDesktopPrivacyWindow/g" WindowInjection/dllmain.cpp
           test "$(grep -c SoniDesktopPrivacyWindow WindowInjection/dllmain.cpp)" = 2
+          # Everything it needs goes into the file, so no extra Microsoft download is missing on a new computer.
+          sed -i 's#<ClCompile>#<ClCompile><RuntimeLibrary>MultiThreaded</RuntimeLibrary>#' WindowInjection/WindowInjection.vcxproj
           MSYS_NO_PATHCONV=1 msbuild.exe WindowInjection/WindowInjection.vcxproj -p:Configuration=Release -p:Platform=x64 -p:TargetVersion=Windows10
+          ! grep -qaE 'VCRUNTIME140|MSVCP140' WindowInjection/x64/Release/WindowInjection.dll
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: helper
@@ -190,6 +193,13 @@ jobs:
           Copy-Item LICENCE, NOTICE.txt ./sonidesktop
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with: { name: helper, path: src/sonidesktop }
+      - name: Make the troubleshooter
+        run: |
+          kit/troubleshooter/build.ps1 -Out src/sonidesktop
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item src/sonidesktop/SoniDesktopTroubleshooter.exe out/
+          # The troubleshooter compares this number with the app on a computer.
+          (Get-FileHash src/sonidesktop/libsonidesktop.dll -Algorithm SHA256).Hash.ToLower() | Out-File out/windows-library.sha256 -Encoding ascii
       - name: Make the single installer file
         shell: bash
         working-directory: src

@@ -1,0 +1,357 @@
+"""What Soni Desktop does differently from the base program.
+
+apply-brand.py puts these changes in before the general rename, so they are
+written with the names of the base program (OldName, oldname). Whole new files
+are in the folder extra. Each entry: file, old text, new text, how often.
+
+1. A live connection light in the corner of the window.
+2. All permissions are asked at the first start.
+3. PowerShell is easy to find and has its own name.
+4. A clear message instead of Windows error boxes, and a troubleshooter.
+"""
+WORDS = "import 'package:flutter_hbb/common/widgets/soni_words.dart';\n"
+LIVE = "import 'package:flutter_hbb/desktop/widgets/soni_live.dart';\n"
+PERMISSIONS = "import 'package:flutter_hbb/desktop/widgets/soni_permissions.dart';\n"
+CONSTS = "import 'package:flutter_hbb/consts.dart';\n"
+
+# The cards on a Mac that asked for one permission at a time.
+MAC_CARDS = """      final isOutgoingOnly = bind.isOutgoingOnly();
+      if (!(isOutgoingOnly || bind.mainIsCanScreenRecording(prompt: false))) {
+        return buildInstallCard("Permissions", "config_screen", "Configure",
+            () async {
+          bind.mainIsCanScreenRecording(prompt: true);
+          // macOS shows the request prompt only once per app, so later
+          // presses would do nothing without opening the settings pane.
+          launchUrl(Uri.parse(
+              'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'));
+          watchIsCanScreenRecording = true;
+        }, help: 'Help', link: translate("doc_mac_permission"));
+      } else if (!isOutgoingOnly && !bind.mainIsProcessTrusted(prompt: false)) {
+        return buildInstallCard("Permissions", "config_acc", "Configure",
+            () async {
+          bind.mainIsProcessTrusted(prompt: true);
+          watchIsProcessTrust = true;
+        }, help: 'Help', link: translate("doc_mac_permission"));
+      } else if (!bind.mainIsCanInputMonitoring(prompt: false)) {
+        return buildInstallCard("Permissions", "config_input", "Configure",
+            () async {
+          bind.mainIsCanInputMonitoring(prompt: true);
+          watchIsInputMonitoring = true;
+        }, help: 'Help', link: translate("doc_mac_permission"));
+      } else if (!isOutgoingOnly &&
+          !svcStopped.value &&
+          bind.mainIsInstalled() &&
+          !bind.mainIsInstalledDaemon(prompt: false)) {
+        return buildInstallCard("", "install_daemon_tip", "Install", () async {
+          bind.mainIsInstalledDaemon(prompt: true);
+        });
+      }
+      //// Disable microphone configuration for macOS. We will request the permission when needed.
+      // else if ((await osxCanRecordAudio() !=
+      //     PermissionAuthorizeType.authorized)) {
+      //   return buildInstallCard("Permissions", "config_microphone", "Configure",
+      //       () async {
+      //     osxRequestAudio();
+      //     watchIsCanRecordAudio = true;
+      //   });
+      // }
+"""
+
+
+def changes(name):
+    ui = 'src/ui_interface.rs'
+    med = 'src/rendezvous_mediator.rs'
+    win = 'src/platform/windows.rs'
+    packer = 'libs/portable/src/main.rs'
+    window = 'flutter/windows/runner/main.cpp'
+    connect = 'flutter/lib/desktop/pages/connection_page.dart'
+    card = 'flutter/lib/common/widgets/peer_card.dart'
+    toolbar = 'flutter/lib/common/widgets/toolbar.dart'
+    home = 'flutter/lib/desktop/pages/desktop_home_page.dart'
+    tabs = 'flutter/lib/desktop/pages/desktop_tab_page.dart'
+    remote = 'flutter/lib/desktop/pages/remote_tab_page.dart'
+    shell = 'flutter/lib/desktop/pages/terminal_tab_page.dart'
+    install = 'flutter/lib/desktop/pages/install_page.dart'
+    helper = f'{name} Troubleshooter'
+    return [
+        # ------------------------------------------------ 1. live light
+        # Ask the server every 5 seconds, so that a lost connection shows soon.
+        ('libs/hbb_common/src/config.rs', 'pub const REG_INTERVAL: i64 = 15_000;',
+         'pub const REG_INTERVAL: i64 = 5_000;', 1),
+        (med, 'const FAST_RETRY_TIMEOUT: u64 = 3_000;\n',
+         'const FAST_RETRY_TIMEOUT: u64 = 3_000;\n\n'
+         '// When the server answered this computer the last time.\n'
+         'static LAST_ANSWER: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);\n\n'
+         '/// Milliseconds since the last answer of the server, or -1 when that is not known.\n'
+         'pub fn last_answer_ms() -> i64 {\n'
+         '    LAST_ANSWER\n        .lock()\n        .unwrap()\n'
+         '        .map(|at| at.elapsed().as_millis() as i64)\n        .unwrap_or(-1)\n}\n', 1),
+        (med, '                last_register_resp = Some(Instant::now());\n                fails = 0;\n',
+         '                last_register_resp = Some(Instant::now());\n'
+         '                *LAST_ANSWER.lock().unwrap() = last_register_resp;\n'
+         '                fails = 0;\n', 1),
+        (med, '                if n < 3000 {\n                    n = 3000;\n                }\n',
+         '                if n < 1000 {\n                    n = 1000;\n                }\n', 1),
+        # A connection through a proxy has no regular answers to measure.
+        (med, '        log::info!("start tcp: {}", hbb_common::websocket::check_ws(&host));\n',
+         '        log::info!("start tcp: {}", hbb_common::websocket::check_ws(&host));\n'
+         '        *LAST_ANSWER.lock().unwrap() = None;\n', 1),
+        ('src/ipc.rs', '                } else if name == "unlock-pin" {\n'
+         '                    value = Some(Config::get_unlock_pin());\n'
+         '                } else {\n                    value = None;\n',
+         '                } else if name == "unlock-pin" {\n'
+         '                    value = Some(Config::get_unlock_pin());\n'
+         '                } else if name == "last-server-answer" {\n'
+         '                    value = Some(crate::rendezvous_mediator::last_answer_ms().to_string());\n'
+         '                } else {\n                    value = None;\n', 1),
+        (ui, '    #[cfg(feature = "flutter")]\n    pub video_conn_count: usize,\n}',
+         '    #[cfg(feature = "flutter")]\n    pub video_conn_count: usize,\n'
+         '    #[cfg(feature = "flutter")]\n    pub latency_ms: i64,\n'
+         '    #[cfg(feature = "flutter")]\n    pub seen_ms: i64,\n}', 1),
+        (ui, '        #[cfg(feature = "flutter")]\n        video_conn_count: 0,\n',
+         '        #[cfg(feature = "flutter")]\n        video_conn_count: 0,\n'
+         '        #[cfg(feature = "flutter")]\n        latency_ms: 0,\n'
+         '        #[cfg(feature = "flutter")]\n        seen_ms: -1,\n', 1),
+        (ui, '    let mut video_conn_count = 0;\n',
+         '    let mut video_conn_count = 0;\n'
+         '    #[cfg(feature = "flutter")]\n    let mut seen_ms = -1;\n', 1),
+        (ui, '                                } else if name == "temporary-password" {\n'
+         '                                    *TEMPORARY_PASSWD.lock().unwrap() = value;\n'
+         '                                }\n',
+         '                                } else if name == "temporary-password" {\n'
+         '                                    *TEMPORARY_PASSWD.lock().unwrap() = value;\n'
+         '                                } else if name == "last-server-answer" {\n'
+         '                                    #[cfg(feature = "flutter")]\n'
+         '                                    {\n'
+         '                                        seen_ms = value.parse().unwrap_or(-1);\n'
+         '                                    }\n'
+         '                                }\n', 1),
+        (ui, '                                if x > 0 {\n                                    x = 1\n',
+         '                                #[cfg(feature = "flutter")]\n'
+         '                                let latency_ms = if x > 0 { (x as i64 + 500) / 1000 } else { 0 };\n'
+         '                                if x > 0 {\n                                    x = 1\n', 1),
+        (ui, '                                    #[cfg(feature = "flutter")]\n'
+         '                                    video_conn_count,\n',
+         '                                    #[cfg(feature = "flutter")]\n'
+         '                                    video_conn_count,\n'
+         '                                    #[cfg(feature = "flutter")]\n'
+         '                                    latency_ms,\n'
+         '                                    #[cfg(feature = "flutter")]\n'
+         '                                    seen_ms,\n', 1),
+        (ui, '            #[cfg(feature = "flutter")]\n            video_conn_count,\n        };\n',
+         '            #[cfg(feature = "flutter")]\n            video_conn_count,\n'
+         '            #[cfg(feature = "flutter")]\n            latency_ms: 0,\n'
+         '            #[cfg(feature = "flutter")]\n            seen_ms: -1,\n        };\n', 1),
+        (ui, '                        c.send(&ipc::Data::OnlineStatus(None)).await.ok();\n',
+         '                        #[cfg(feature = "flutter")]\n'
+         '                        c.send(&ipc::Data::Config(("last-server-answer".to_owned(), None))).await.ok();\n'
+         '                        c.send(&ipc::Data::OnlineStatus(None)).await.ok();\n', 1),
+        ('flutter/lib/models/model.dart', '  final _data = QualityMonitorData();\n',
+         '  final _data = QualityMonitorData();\n\n'
+         '  // The other computer answers a small test every second.\n'
+         '  DateTime? lastAnswer;\n  int answers = 0;\n', 1),
+        ('flutter/lib/models/model.dart', "        _data.delay = evt['delay'];\n",
+         "        _data.delay = evt['delay'];\n        lastAnswer = DateTime.now();\n        answers++;\n", 1),
+        (tabs, "import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';\n",
+         LIVE + "import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';\n", 1),
+        (tabs, """              tail: Offstage(
+                offstage: bind.isIncomingOnly() || bind.isDisableSettings(),
+                child: ActionIcon(
+                  message: 'Settings',
+                  icon: IconFont.menu,
+                  onTap: DesktopTabPage.onAddSetting,
+                  isClose: false,
+                ),
+              ),
+""", """              tail: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const MainLive(),
+                  Offstage(
+                    offstage: bind.isIncomingOnly() || bind.isDisableSettings(),
+                    child: ActionIcon(
+                      message: 'Settings',
+                      icon: IconFont.menu,
+                      onTap: DesktopTabPage.onAddSetting,
+                      isClose: false,
+                    ),
+                  ),
+                ],
+              ),
+""", 1),
+        (remote, "import 'package:flutter_hbb/desktop/widgets/remote_toolbar.dart';\n",
+         "import 'package:flutter_hbb/desktop/widgets/remote_toolbar.dart';\n" + LIVE, 1),
+        (remote, '            _RelativeMouseModeHint(tabController: tabController),\n',
+         '            SessionLive(tabController: tabController),\n'
+         '            _RelativeMouseModeHint(tabController: tabController),\n', 1),
+        (shell, "import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';\n",
+         LIVE + "import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';\n", 1),
+        (shell, '          tail: _buildAddButton(),\n',
+         '          tail: Row(\n            mainAxisSize: MainAxisSize.min,\n            children: [\n'
+         '              SessionLive(tabController: tabController),\n'
+         '              _buildAddButton(),\n            ],\n          ),\n', 1),
+
+        # ------------------------------------------------ 2. permissions
+        (home, "import 'package:flutter_hbb/desktop/widgets/update_progress.dart';\n",
+         PERMISSIONS + "import 'package:flutter_hbb/desktop/widgets/update_progress.dart';\n", 1),
+        (home, MAC_CARDS, '      return const SoniMacPermissions();\n', 1),
+        (home, 'Color.fromARGB(255, 226, 66, 188)', 'Color(0xFFA80C0C)', 1),
+        (home, 'Color.fromARGB(255, 244, 114, 124)', 'Color(0xFFC62F2F)', 1),
+        (install, "import 'package:flutter_hbb/desktop/widgets/install_directory_confirmation.dart';\n",
+         "import 'package:flutter_hbb/desktop/widgets/install_directory_confirmation.dart';\n" + PERMISSIONS, 1),
+        (install, "                          Text(translate('agreement_tip'))\n",
+         "                          const SoniInstallPermissions(),\n"
+         "                          Text(translate('agreement_tip'))\n", 1),
+        (install, '              ).marginSymmetric(vertical: 2 * em),\n',
+         '              ).marginSymmetric(vertical: em),\n', 1),
+        (install, '                  )).marginSymmetric(vertical: 2 * em),\n',
+         '                  )).marginSymmetric(vertical: em),\n', 1),
+        (install, 'horizontal: 4 * em, vertical: 3 * em', 'horizontal: 4 * em, vertical: 2 * em', 1),
+
+        # ------------------------------------------------ 3. PowerShell
+        (connect, CONSTS, WORDS + CONSTS, 1),
+        (connect, "          action('${translate('Terminal')} (beta)', isTerminal: true),\n",
+         '          action(kAnyShell, isTerminal: true),\n', 1),
+        (connect, "                                        '${translate('Terminal')} (beta)',\n",
+         '                                        kAnyShell,\n', 1),
+        (connect, """              child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                SizedBox(
+                  height: 28.0,
+                  child: ElevatedButton(
+""", """              child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                if (!isTerminalMenuHidden())
+                  SizedBox(
+                    height: 28.0,
+                    child: Tooltip(
+                      message: 'Open PowerShell on the other computer '
+                          '(Terminal on Mac and Linux)',
+                      child: OutlinedButton.icon(
+                        onPressed: () => onConnect(isTerminal: true),
+                        icon: const Icon(Icons.terminal_rounded, size: 16),
+                        label: const Text('PowerShell'),
+                      ),
+                    ),
+                  ).marginOnly(right: 8),
+                SizedBox(
+                  height: 28.0,
+                  child: ElevatedButton(
+""", 1),
+        (card, "import 'package:flutter_hbb/common/widgets/dialog.dart';\n",
+         "import 'package:flutter_hbb/common/widgets/dialog.dart';\n" + WORDS, 1),
+        (card, "              ? '${translate(title)} (beta)'\n",
+         '              ? shellName(peer.platform, admin: isTerminalRunAsAdmin)\n', 1),
+        (card, "      '${translate('Terminal')} (beta)',\n", '      shellName(peer.platform),\n', 1),
+        (card, "      '${translate('Terminal (Run as administrator)')} (beta)',\n",
+         '      shellName(peer.platform, admin: true),\n', 1),
+        (toolbar, "import 'package:flutter_hbb/common/widgets/login.dart';\n",
+         "import 'package:flutter_hbb/common/widgets/login.dart';\n" + WORDS, 1),
+        (toolbar, "Text('${translate('Terminal')} (beta)')", 'Text(shellName(pi.platform))', 1),
+        ('flutter/lib/desktop/pages/desktop_setting_page.dart',
+         "            _OptionCheckBox(context, 'Enable terminal', kOptionEnableTerminal,\n",
+         "            _OptionCheckBox(\n                context, 'Enable PowerShell / Terminal', kOptionEnableTerminal,\n", 1),
+
+        # ------------------------------------------------ 4. messages and troubleshooter
+        # "... install (1).exe" is the installer too.
+        ('src/common.rs', 'name.to_lowercase().ends_with("install.exe")',
+         'std::path::Path::new(name)\n            .file_name()\n'
+         '            .is_some_and(|n| n.to_string_lossy().to_lowercase().contains("install"))', 1),
+        (packer, '#[cfg(windows)]\nmod ui;\n', '#[cfg(windows)]\nmod soni;\n#[cfg(windows)]\nmod ui;\n', 1),
+        (packer, 'args.is_empty() && arg_exe.to_lowercase().ends_with("install.exe");',
+         'args.is_empty()\n        && Path::new(&arg_exe)\n            .file_name()\n'
+         '            .is_some_and(|n| n.to_string_lossy().to_lowercase().contains("install"));\n'
+         '    let by_hand = args.is_empty();', 1),
+        (packer, '        if click_setup {\n            args = vec!["--install".to_owned()];\n',
+         """        // Ask Windows first whether every part may run. Without this, the person
+        // gets one Windows error box after the other.
+        #[cfg(windows)]
+        {
+            soni::no_error_boxes();
+            if by_hand || args.contains(&"--silent-install".to_owned()) {
+                if let Some((part, code)) = exe.parent().and_then(soni::refused_part) {
+                    let text = soni::refused_text(&part, code);
+                    if !by_hand {
+                        return Err(text);
+                    }
+                    soni::show(&text);
+                    return Ok(());
+                }
+            }
+        }
+        if click_setup {
+            args = vec!["--install".to_owned()];
+""", 1),
+        (packer, '        execute(exe, args, ui);\n', '        execute(exe, args, ui, by_hand);\n', 1),
+        (packer, 'fn execute(path: PathBuf, args: Vec<String>, _ui: bool) {',
+         'fn execute(path: PathBuf, args: Vec<String>, _ui: bool, _by_hand: bool) {', 1),
+        (packer, """    #[cfg(windows)]
+    if _ui {
+        match _child {
+            Ok(child) => unsafe {
+                winapi::um::winuser::AllowSetForegroundWindow(child.id() as u32);
+            },
+            Err(e) => {
+                eprintln!("{:?}", e);
+            }
+        }
+    }
+""", """    #[cfg(windows)]
+    match _child {
+        Ok(mut child) => {
+            if _ui {
+                unsafe {
+                    winapi::um::winuser::AllowSetForegroundWindow(child.id() as u32);
+                }
+            }
+            if _by_hand {
+                soni::watch_start(&mut child);
+            }
+        }
+        Err(e) => {
+            eprintln!("{:?}", e);
+            if _by_hand {
+                soni::show(&soni::refused_text(
+                    "SoniDesktop.exe",
+                    e.raw_os_error().unwrap_or(0),
+                ));
+            }
+        }
+    }
+""", 1),
+        (window, '  HINSTANCE hInstance = LoadLibraryA("liboldname.dll");\n  if (!hInstance)\n  {\n',
+         f"""  // No Windows error boxes: one clear message instead.
+  ::SetErrorMode(::GetErrorMode() | SEM_FAILCRITICALERRORS);
+  HINSTANCE hInstance = LoadLibraryA("liboldname.dll");
+  if (!hInstance)
+  {{
+    const std::wstring error = std::to_wstring(::GetLastError());
+    const std::wstring arguments(command_line ? command_line : L"");
+    // Only when a person opened the window, not for the background service.
+    if (arguments.empty() || arguments.rfind(L"--install", 0) == 0) {{
+      const std::wstring text =
+          L"{name} cannot start. A part of it is missing or is blocked on "
+          L"this computer (Windows error " + error + L").\\n\\n"
+          L"Open {helper} from the Start menu, or tell your {name} "
+          L"administrator.";
+      ::MessageBoxW(nullptr, text.c_str(), L"{name}",
+                    MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+    }}
+""", 1),
+        (win, """    let mut reg_value_desktop_shortcuts = "0".to_owned();
+""", f"""    let (helper_shortcut_commands, helper_shortcut_file) = staged_shortcut_commands(
+        shortcut_bytes(&format!("{{path}}\\\\SoniDesktopTroubleshooter.exe"), None, None)?,
+        "{helper}.lnk",
+    )?;
+    let mut reg_value_desktop_shortcuts = "0".to_owned();
+""", 1),
+        (win, f'copy /Y \\"{{tmp_path}}\\\\Uninstall {name}.lnk\\" \\"{{start_menu}}\\\\\\"\n',
+         f'copy /Y \\"{{tmp_path}}\\\\Uninstall {name}.lnk\\" \\"{{start_menu}}\\\\\\"\n'
+         f'copy /Y \\"{{tmp_path}}\\\\{helper}.lnk\\" \\"{{start_menu}}\\\\\\"\n', 1),
+        (win, 'if exist \\"{tmp_path}\\\\{app_name} Tray.lnk\\" del /f /q \\"{tmp_path}\\\\{app_name} Tray.lnk\\"\n',
+         'if exist \\"{tmp_path}\\\\{app_name} Tray.lnk\\" del /f /q \\"{tmp_path}\\\\{app_name} Tray.lnk\\"\n'
+         f'if exist \\"{{tmp_path}}\\\\{helper}.lnk\\" del /f /q \\"{{tmp_path}}\\\\{helper}.lnk\\"\n', 1),
+        (win, '{uninstall_shortcut_commands}\n{tray_shortcuts}\n',
+         '{uninstall_shortcut_commands}\n{helper_shortcut_commands}\n{tray_shortcuts}\n', 1),
+        (win, 'files: vec![mk_shortcut_file, uninstall_shortcut_file, tray_shortcut_file],',
+         'files: vec![\n                mk_shortcut_file,\n                uninstall_shortcut_file,\n'
+         '                helper_shortcut_file,\n                tray_shortcut_file,\n            ],', 1),
+    ]
