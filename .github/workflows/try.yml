@@ -1,5 +1,5 @@
 name: Try the installers
-run-name: Try the installers (${{ inputs.what }})
+run-name: Try the installers (${{ inputs.what }}, ${{ inputs.part }})
 
 # Installs a finished build on a fresh cloud computer, opens it, takes pictures and removes it again.
 on:
@@ -16,6 +16,11 @@ on:
       wait:
         description: Minutes to stay, so that a helper can connect (Windows)
         default: "0"
+      part:
+        description: Everything, or only the tests with files that Windows refuses (Windows)
+        type: choice
+        options: [all, refused]
+        default: all
 
 permissions:
   actions: read
@@ -35,8 +40,10 @@ jobs:
         shell: powershell
         env:
           SONI_TRY_PASSWORD: ${{ secrets.SONI_TRY_PASSWORD }}
+          OTHER: ${{ secrets.SONI_TRY_OTHER }}
           WAIT: ${{ inputs.wait }}
-        run: .\kit\ci\try-windows.ps1 -Installer (Resolve-Path in\Soni-Desktop-Windows-install.exe) -Out pictures -Wait ([int]$env:WAIT)
+          PART: ${{ inputs.part }}
+        run: .\kit\ci\try-windows.ps1 -Installer (Resolve-Path in\Soni-Desktop-Windows-install.exe) -Out pictures -Wait ([int]$env:WAIT) -Other $env:OTHER -Part $env:PART
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with: { name: pictures, path: pictures, retention-days: 1 }
