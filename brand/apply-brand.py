@@ -331,6 +331,8 @@ LINK = re.compile(orig(r'https?://(?:www\.)?(?:github|reddit)\.com/[^\s"\'`<>)\]
 MARKED = re.compile(r'\[([^\]]+)\]\((' + LINK.pattern + r')\)', re.I)
 SHORT = re.compile(orig(r'(?:oldname(?:-org)?/)?(oldname[\w-]*|hbb_common)#(\d+)'), re.I)
 FORK = re.compile(orig(r'\boldname-org\b'))
+# Test names: the old name in two parts, or with a letter that is not plain.
+PARTED = re.compile(f'(?<![a-z])({OLD[0]})([{OLD[1]}\u00fc])({OLD[2:4]})([ ._]?)({OLD[4:]})', re.I)
 GIT_LINE = re.compile(r'(?:^|[\s{,])(?:git|branch|rev|source|ref|resolved-ref|url)\s*[=:]')
 LOCKS = ('Cargo.toml', 'Cargo.lock', 'pubspec.yaml', 'pubspec.lock')
 RULES = [(re.compile(orig(pat)), new) for pat, new in (
@@ -383,7 +385,15 @@ def in_words(m):
     return text + tail
 
 
+def parted(m):
+    if m.group(4) or m.group(2) == '\u00fc':
+        word = 'S\u00f6ni' if m.group(2) == '\u00fc' else 'Soni'
+        return (word if m.group(1).isupper() else word.lower()) + m.group(4) + m.group(5)
+    return m.group()
+
+
 def rename_line(line, name, lang):
+    line = PARTED.sub(parted, line)
     if OLD.lower() not in line.lower() and 'com.carriez' not in line:
         return line
     # Download addresses of building blocks. The build needs them as they are.
