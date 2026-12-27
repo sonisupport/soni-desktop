@@ -54,44 +54,57 @@ class LivePill extends StatefulWidget {
   State<LivePill> createState() => _LivePillState();
 }
 
-class _LivePillState extends State<LivePill>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ring = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 800), value: 1);
+class _LivePillState extends State<LivePill> {
+  // The ring grows in three steps. A smooth ring would draw the whole window
+  // sixty times a second, all day, and a computer without a strong graphics
+  // chip has better things to do.
+  static const _steps = 3;
+  final ValueNotifier<int> _step = ValueNotifier<int>(_steps);
+  Timer? _timer;
 
   @override
   void didUpdateWidget(LivePill oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.beat != widget.beat) {
-      _ring.forward(from: 0);
-    }
+    if (oldWidget.beat == widget.beat) return;
+    _timer?.cancel();
+    if (MediaQuery.of(context).disableAnimations) return;
+    _step.value = 0;
+    _timer = Timer.periodic(const Duration(milliseconds: 170), (timer) {
+      _step.value += 1;
+      if (_step.value >= _steps) timer.cancel();
+    });
   }
 
   @override
   void dispose() {
-    _ring.dispose();
+    _timer?.cancel();
+    _step.dispose();
     super.dispose();
   }
 
   Widget _light(Color color) => SizedBox(
         width: 16,
         height: 16,
-        child: AnimatedBuilder(
-          animation: _ring,
-          builder: (context, child) => Stack(
-            alignment: Alignment.center,
-            children: [
-              Container(
-                width: 8 + 8 * _ring.value,
-                height: 8 + 8 * _ring.value,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: color.withOpacity(0.55 * (1 - _ring.value)),
-                ),
-              ),
-              child!,
-            ],
-          ),
+        child: ValueListenableBuilder<int>(
+          valueListenable: _step,
+          builder: (context, step, child) {
+            final grown = (step + 1) / (_steps + 1);
+            return Stack(
+              alignment: Alignment.center,
+              children: [
+                if (step < _steps)
+                  Container(
+                    width: 8 + 8 * grown,
+                    height: 8 + 8 * grown,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: color.withOpacity(0.6 * (1 - grown)),
+                    ),
+                  ),
+                child!,
+              ],
+            );
+          },
           child: Container(
             width: 8,
             height: 8,
@@ -195,6 +208,8 @@ class _MainLiveState extends State<MainLive> {
   final Rx<LiveInfo> _info = const LiveInfo().obs;
   Timer? _timer;
   bool _busy = false;
+  // When the answers stopped, as long as none came back.
+  DateTime? _silentSince;
 
   @override
   void initState() {
@@ -222,13 +237,15 @@ class _MainLiveState extends State<MainLive> {
       LiveState state;
       if (off) {
         state = LiveState.off;
-      } else if (number < 0) {
-        state = LiveState.lost;
-      } else if (number == 0 || seen > 9000) {
-        // The service asks every 5 seconds, so 9 seconds is one lost answer.
-        state = LiveState.waiting;
-      } else {
+        _silentSince = null;
+      } else if (number > 0 && seen <= 9000) {
         state = LiveState.connected;
+        _silentSince = null;
+      } else {
+        // The service asks every 5 seconds, so 9 seconds is one lost answer.
+        final since = _silentSince ??= DateTime.now();
+        final long = DateTime.now().difference(since).inSeconds >= 15;
+        state = number < 0 || long ? LiveState.lost : LiveState.waiting;
       }
       final fresh = state == LiveState.connected &&
           seen >= 0 &&
@@ -359,13 +376,13 @@ class _SessionLiveState extends State<SessionLive> {
     super.dispose();
   }
 
-  QualityMonitorModel? _model() {
+  FFI? _session() {
     final state = widget.tabController.state.value;
     if (state.tabs.isEmpty) return null;
     try {
       final page = state.selectedTabInfo.page;
-      if (page is RemotePage) return page.ffi.qualityMonitorModel;
-      if (page is TerminalPage) return page.ffi.qualityMonitorModel;
+      if (page is RemotePage) return page.ffi;
+      if (page is TerminalPage) return page.ffi;
     } catch (_) {
       // The page is still being made.
     }
@@ -374,13 +391,19 @@ class _SessionLiveState extends State<SessionLive> {
 
   @override
   Widget build(BuildContext context) {
-    final model = _model();
+    final session = _session();
+    final model = session?.qualityMonitorModel;
     final last = model?.lastAnswer;
     var state = LiveState.waiting;
     var text = 'Connecting';
-    if (model != null && last != null) {
+    if (session?.ffiModel.ended == true) {
+      state = LiveState.lost;
+      text = 'Not connected';
+    } else if (model != null && last != null) {
       final seconds = DateTime.now().difference(last).inSeconds;
-      if (seconds < 4) {
+      if (seconds < 4 && session?.ffiModel.signedIn != true) {
+        text = 'Not signed in yet';
+      } else if (seconds < 4) {
         state = LiveState.connected;
         final delay = int.tryParse(model.data.delay ?? '') ?? 0;
         text = delay > 0 ? 'Live · $delay ms' : 'Live';

@@ -30,8 +30,9 @@ NOTICE = f'''{NAME}
 This program is a modified version of free software.
 Copyright (C) Purslane Tech Pte. Ltd. and its contributors.
 Modified by {MAKER}, December 2026: name, icons, server settings and links,
-a live connection light, one list with all permissions, PowerShell buttons,
-clear messages instead of Windows error boxes, and a troubleshooter.
+a live connection light, one list with all permissions, PowerShell buttons and
+typing without doubled letters there, clear messages instead of Windows error
+boxes, and a troubleshooter.
 
 It is distributed under the GNU Affero General Public License, version 3,
 in the hope that it will be useful, but WITHOUT ANY WARRANTY.
@@ -554,6 +555,7 @@ def main():
                 dest = os.path.join(root, rel)
                 if os.path.isfile(dest) != (part == 'icons'):
                     sys.exit(f'{part}: the target is not as expected: {rel}')
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
                 shutil.copyfile(src, dest)
                 copied[part] += 1
     print(f'files changed: {changed}, renamed: {len(renamed)}, icons: {copied["icons"]}, new files: {copied["extra"]}')

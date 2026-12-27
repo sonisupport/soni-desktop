@@ -36,10 +36,24 @@ namespace SoniTroubleshooter
                 File.WriteAllText(args[1], c.Report(), new UTF8Encoding(false));
                 return 0;
             }
+            Tidy();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new MainWindow(args.Length == 2 && args[0] == "--install" ? args[1] : null));
             return 0;
+        }
+
+        /// Takes away what an update left behind yesterday or earlier: the installer and the copy of this program.
+        static void Tidy()
+        {
+            foreach (string what in new[] { "SoniDesktop-update-*", "SoniDesktop-helper-*" })
+                try
+                {
+                    foreach (string folder in Directory.GetDirectories(Path.GetTempPath(), what))
+                        if (Directory.GetCreationTimeUtc(folder) < DateTime.UtcNow.AddDays(-1)) Directory.Delete(folder, true);
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
         }
     }
 
@@ -218,7 +232,8 @@ namespace SoniTroubleshooter
             bar.Dock = DockStyle.Bottom; bar.AutoSize = true; bar.AutoSizeMode = AutoSizeMode.GrowAndShrink; bar.BackColor = Look.Back;
             bar.Padding = new Padding(Look.S(12), Look.S(10), Look.S(12), Look.S(10));
             fix = Button(bar, "Fix problems", true, FixAll);
-            again = Button(bar, "Check again", false, Check);
+            // What was read before may have changed since.
+            again = Button(bar, "Check again", false, delegate { checker.Options = null; Check(); });
             restart = Button(bar, "Restart the app", false, delegate { Do("restart"); });
             update = Button(bar, "Update or reinstall", false, delegate { Do("install"); });
             copy = Button(bar, "Copy report", false, Copy);
@@ -317,11 +332,12 @@ namespace SoniTroubleshooter
         }
 
         /// What Fix problems does: all safe repairs. Settings that a person may have chosen stay.
+        /// A newer build is only a tip: it needs a code, and the repairs do not.
         List<string> Repairs()
         {
             List<string> all = new List<string>(), own = new List<string>(new[] { "allow", "awake", "read", "network" });
             foreach (Finding f in checker.List)
-                if ((f.State == State.Bad || f.State == State.Warn) && f.Fix != null && !own.Contains(f.Fix) && !all.Contains(f.Fix)) all.Add(f.Fix);
+                if ((f.State == State.Bad || f.State == State.Warn && f.Fix != "install") && f.Fix != null && !own.Contains(f.Fix) && !all.Contains(f.Fix)) all.Add(f.Fix);
             return all;
         }
 
@@ -366,13 +382,14 @@ namespace SoniTroubleshooter
             using (CodeWindow w = new CodeWindow())
             {
                 if (w.ShowDialog(this) != DialogResult.OK) return;
-                if (w.ChosenFile != null) { InstallFile(w.ChosenFile); return; }
-                string folder = Path.Combine(Path.GetTempPath(), "SoniDesktop-update-" + Guid.NewGuid().ToString("N")), file = Path.Combine(folder, "Soni-Desktop-Windows-install.exe");
+                string chosen = w.ChosenFile, folder = Path.Combine(Path.GetTempPath(), "SoniDesktop-update-" + Guid.NewGuid().ToString("N")), file = Path.Combine(folder, "Soni-Desktop-Windows-install.exe");
                 Updater source = w.Source;
                 Beside(delegate
                 {
                     Directory.CreateDirectory(folder);
-                    source.Get(file, delegate(int p) { Later(delegate { banner.Say(State.Busy, "Getting the newest version...", p + "%"); }); });
+                    // A copy, because the installer may not see a shared folder or a stick that is pulled out.
+                    if (chosen != null) File.Copy(chosen, file);
+                    else source.Get(file, delegate(int p) { Later(delegate { banner.Say(State.Busy, "Getting the newest version...", p + "%"); }); });
                 }, delegate { InstallFile(file); });
             }
         }
@@ -402,7 +419,7 @@ namespace SoniTroubleshooter
             banner.Say(State.Busy, "Installing Soni Desktop...", "Checking the file first.");
             Beside(delegate
             {
-                problem = Updater.Install(file, checker.Latest ?? App.GetNewest(), delegate(string s) { Later(delegate { banner.Say(State.Busy, "Installing Soni Desktop...", s); }); });
+                problem = Updater.Install(file, checker.Latest ?? Updater.Ask(), delegate(string s) { Later(delegate { banner.Say(State.Busy, "Installing Soni Desktop...", s); }); });
             }, delegate
             {
                 if (problem == null) { Check(); return; }

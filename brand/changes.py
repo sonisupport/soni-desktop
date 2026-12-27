@@ -14,6 +14,69 @@ LIVE = "import 'package:flutter_hbb/desktop/widgets/soni_live.dart';\n"
 PERMISSIONS = "import 'package:flutter_hbb/desktop/widgets/soni_permissions.dart';\n"
 CONSTS = "import 'package:flutter_hbb/consts.dart';\n"
 
+# What a message of the base program says in plain words. The program itself
+# keeps using the old text, only the person sees the new one.
+PLAIN_WORDS = [
+    ('Connection Error', 'No connection'),
+    ('Failed to get user token.',
+     'Nobody is signed in on that computer, so PowerShell cannot open there yet. Press Connect, '
+     'sign in to that computer, then open PowerShell again.'),
+    ('Supported only in the installed version.',
+     'Soni Desktop is only opened on that computer, not installed. Install it there, then try again.'),
+    ('No permission of terminal',
+     'PowerShell is switched off on that computer. On that computer open Settings, Security and '
+     'switch on: Enable PowerShell / Terminal.'),
+    ('Reset by the peer', 'The other computer closed the connection.'),
+    ('Closed manually by the peer', 'Someone at the other computer ended the connection.'),
+    ('Remote desktop is offline',
+     'That computer is not connected. It is switched off, asleep or without internet.'),
+    ('ID does not exist', 'No computer has this ID. Check the number.'),
+    ('Key mismatch',
+     'The Soni Desktop on this computer does not fit the server any more. Install the newest '
+     'Soni Desktop on this computer.'),
+    ('Failed to connect to rendezvous server',
+     'The Soni Desktop server does not answer. Check the internet connection of this computer.'),
+    ('Failed to connect via rendezvous server',
+     'The Soni Desktop server does not answer. Check the internet connection of this computer.'),
+    ('Failed to make direct connection to remote desktop',
+     'The other computer did not answer. Try again in a minute.'),
+    ('Timeout', 'The other computer did not answer in time.'),
+    ('Too many wrong attempts',
+     'Too many wrong passwords. Restart Soni Desktop on the other computer, then try again.'),
+    ('Please try 1 minute later', 'Too many tries. Wait one minute, then try again.'),
+    ('Failed to connect to relay server',
+     'The Soni Desktop server does not pass the connection on. Check the internet connection of '
+     'both computers, then try again.'),
+    ('relay_hint_tip',
+     'If this happens again, press Connect via relay. The connection then goes through the '
+     'Soni Desktop server.'),
+    ('No permission of file transfer',
+     'File transfer is switched off on that computer. On that computer open Settings, Security '
+     'and switch it on.'),
+    ('No permission of viewing camera',
+     'The camera is switched off for visitors on that computer. On that computer open Settings, '
+     'Security and switch on: Enable camera.'),
+    ('No permission of IP tunneling',
+     'Tunnels are switched off on that computer. On that computer open Settings, Security and '
+     'switch on: Enable TCP tunneling.'),
+    ('Your ip is blocked by the peer',
+     'That computer does not accept connections from the internet address of this computer.'),
+    ('Your ID is blocked by the peer', 'That computer does not accept connections from this computer.'),
+    ('Connection not allowed', 'That computer does not allow this connection.'),
+    ('No displays', 'That computer has no screen switched on. Wake it up, then try again.'),
+    ('No active console user logged on, please connect and logon first.',
+     'Nobody is signed in on that computer, so PowerShell cannot open there yet. Press Connect, '
+     'sign in to that computer, then open PowerShell again.'),
+    ('Terminal service user mismatch detected.',
+     'Somebody else is signed in on that computer now. Close this window and open PowerShell again.'),
+    ('Closed manually by web console', 'An administrator ended the connection.'),
+    ('The main window is not open',
+     'That computer only takes connections while its Soni Desktop window is open.'),
+    ('Someone turns on privacy mode, exit',
+     'Somebody switched on privacy mode at that computer, so the connection ended.'),
+    ('Failed to get current session id.',
+     'That computer could not open PowerShell. Restart it, then try again.'),
+]
 # The cards on a Mac that asked for one permission at a time.
 MAC_CARDS = """      final isOutgoingOnly = bind.isOutgoingOnly();
       if (!(isOutgoingOnly || bind.mainIsCanScreenRecording(prompt: false))) {
@@ -71,7 +134,11 @@ def changes(name):
     tabs = 'flutter/lib/desktop/pages/desktop_tab_page.dart'
     remote = 'flutter/lib/desktop/pages/remote_tab_page.dart'
     shell = 'flutter/lib/desktop/pages/terminal_tab_page.dart'
+    typing = 'flutter/lib/models/terminal_model.dart'
     install = 'flutter/lib/desktop/pages/install_page.dart'
+    model = 'flutter/lib/models/model.dart'
+    common = 'flutter/lib/common.dart'
+    signin = 'flutter/lib/common/widgets/login.dart'
     helper = f'{name} Troubleshooter'
     return [
         # ------------------------------------------------ 1. live light
@@ -152,6 +219,135 @@ def changes(name):
          '  DateTime? lastAnswer;\n  int answers = 0;\n', 1),
         ('flutter/lib/models/model.dart', "        _data.delay = evt['delay'];\n",
          "        _data.delay = evt['delay'];\n        lastAnswer = DateTime.now();\n        answers++;\n", 1),
+        ('flutter/lib/models/model.dart', '  final _permissions = <String, bool>{};\n',
+         '  final _permissions = <String, bool>{};\n\n'
+         '  // For the live light: signed in to the other computer, and whether this\n'
+         '  // connection has ended.\n  bool signedIn = false;\n  bool ended = false;\n\n', 1),
+        (model, '    _inputBlocked = false;\n    _permissions.clear();\n  }\n',
+         '    _inputBlocked = false;\n    _permissions.clear();\n'
+         '    signedIn = false;\n    ended = false;\n    _asked = null;\n  }\n', 1),
+        # A session that was lost comes back by itself. The base program gave up after
+        # half a minute and showed the number of a system error.
+        (model, '    _pi.isSet.value = true;\n',
+         '    _pi.isSet.value = true;\n    signedIn = true;\n    _asked = null;\n'
+         '    _timer?.cancel();\n    _reconnects = 1;\n    _offlineReconnectStartTime = null;\n', 1),
+        (model, '  DateTime? _offlineReconnectStartTime;\n',
+         '  DateTime? _offlineReconnectStartTime;\n\n'
+         '  // When the other computer asked for the password.\n  DateTime? _asked;\n', 1),
+        (model, """    final type = evt['type'];
+    final title = evt['title'];
+    final text = evt['text'];
+    final link = evt['link'];
+
+    // The peer-gone detector""", """    var type = evt['type'];
+    var title = evt['title'];
+    var text = evt['text'];
+    final link = evt['link'];
+
+    // The peer-gone detector""", 1),
+        (model, "    if (type == 're-input-password') {\n", """    var hasRetry = evt['hasRetry'] == 'true';
+    var offerRetry = false;
+    if (title == 'Connection Error') {
+      ended = true;
+      final asked = _asked;
+      final nobodyAnswered = asked != null &&
+          DateTime.now().difference(asked).inSeconds >= kQuestionSeconds;
+      if (nobodyAnswered) text = kNobodyAnswered;
+      if (_pi.isSet.isTrue) {
+        hasRetry = shouldAutoRetryOnOffline(type, title, text);
+      } else if (nobodyAnswered) {
+        hasRetry = false;
+      }
+      if (hasRetry || nobodyAnswered) type = 'error';
+      offerRetry = type == 'error' && !hasRetry && comesBack(text);
+    } else if (const [
+      'input-password',
+      're-input-password',
+      'input-2fa',
+      'terminal-admin-login',
+      'terminal-admin-login-password',
+    ].contains(type)) {
+      if (type == 're-input-password' && _asked == null && _pi.isSet.isTrue) {
+        // Nobody typed a wrong password: the one-time password is a new one.
+        title = kNewPasswordTitle;
+        text = kNewPassword;
+      }
+      _asked ??= DateTime.now();
+    }
+
+    if (type == 're-input-password') {
+""", 1),
+        (model, """    } else if (type == 'relay-hint' || type == 'relay-hint2') {
+""", """    } else if (type == 'relay-hint' || type == 'relay-hint2' || offerRetry) {
+""", 1),
+        (model, """      var hasRetry = evt['hasRetry'] == 'true';
+      if (!hasRetry) {
+        hasRetry = shouldAutoRetryOnOffline(type, title, text);
+      }
+""", '', 1),
+        (model, """  /// Auto-retry check for "Remote desktop is offline" error.
+""", """  /// Auto-retry check for a session that was open and got lost.
+""", 1),
+        (model, """    if (type == 'error' &&
+        title == 'Connection Error' &&
+        text == 'Remote desktop is offline' &&
+        _pi.isSet.isTrue) {
+      // Auto retry for ~30s (server's peer offline threshold) when controlled peer's account changes
+      // (e.g., signout, switch user, login into OS) causes temporary offline via websocket/tcp connection.
+      // The actual wait may exceed 30s (e.g., 20s elapsed + 16s next retry = 36s), which is acceptable
+      // since the controlled side reconnects quickly after account changes.
+""", """    if (const ['error', 'relay-hint', 'relay-hint2'].contains(type) &&
+        title == 'Connection Error' &&
+        comesBack(text) &&
+        _pi.isSet.isTrue) {
+      // The other computer may restart, change its user or lose its network for a while.
+""", 1),
+        (model, """        if (elapsed < 30) {
+          return true;
+        }
+      }
+    }
+    return false;
+""", """        if (elapsed < kComesBackSeconds) {
+          return true;
+        }
+      }
+    }
+    _timer?.cancel();
+    _reconnects = 1;
+    _offlineReconnectStartTime = null;
+    return false;
+""", 1),
+        (model, "      msgBox(sessionId, type, title, text, link, dialogManager,\n"
+         "          hasCancel: hasCancel,\n          reconnect: hasRetry ? reconnect : null,\n",
+         "      final shown = hasRetry && title == 'Connection Error'\n"
+         "          ? '${translate(text)}\\n\\n$kTriesAgain'\n          : text;\n"
+         "      msgBox(sessionId, type, title, shown, link, dialogManager,\n"
+         "          hasCancel: hasCancel,\n          reconnect: hasRetry ? reconnect : null,\n", 1),
+        (model, '      _reconnects *= 2;\n',
+         '      _reconnects = min(_reconnects * 2, kLongestPause);\n', 1),
+        # A Reconnect by hand left the countdown running, which then cut the new connection.
+        (model, """      bool forceRelay) {
+    // Disable relative mouse mode before reconnecting to ensure cursor is released.
+""", """      bool forceRelay) {
+    _timer?.cancel();
+    // Disable relative mouse mode before reconnecting to ensure cursor is released.
+""", 1),
+        (model, '    if (text.contains("10054") || text.contains("104")) {\n',
+         "    if (type == 'error') {\n", 1),
+        (model, CONSTS, WORDS + CONSTS, 1),
+        # Plain words instead of the texts of the system and its libraries.
+        (common, "import 'package:flutter_hbb/common/formatter/id_formatter.dart';\n",
+         "import 'package:flutter_hbb/common/formatter/id_formatter.dart';\n" + WORDS, 1),
+        (common, 'String translate(String name) {\n',
+         'String translate(String name) {\n  name = plainReason(name);\n', 1),
+        (common, '  String translateText(String text) {\n',
+         '  String translateText(String text) {\n    text = plainReason(text);\n', 1),
+        (common, '      SelectableText(gFFI.userModel.networkError.value,\n',
+         '      SelectableText(plainReason(gFFI.userModel.networkError.value),\n', 1),
+        (signin, '"Unknown Error: $err"', 'plainReason("Unknown Error: $err")', 2),
+        (signin, "import 'package:flutter_hbb/common/hbbs/hbbs.dart';\n",
+         "import 'package:flutter_hbb/common/hbbs/hbbs.dart';\n" + WORDS, 1),
         (tabs, "import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';\n",
          LIVE + "import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';\n", 1),
         (tabs, """              tail: Offstage(
@@ -249,8 +445,85 @@ def changes(name):
         ('flutter/lib/desktop/pages/desktop_setting_page.dart',
          "            _OptionCheckBox(context, 'Enable terminal', kOptionEnableTerminal,\n",
          "            _OptionCheckBox(\n                context, 'Enable PowerShell / Terminal', kOptionEnableTerminal,\n", 1),
+        # The command line window doubled letters when someone typed fast, and Enter
+        # could overtake the last letter. The copy in third_party/xterm is version
+        # 4.0.0 with that repaired.
+        ('flutter/pubspec.yaml', '  xterm: 4.0.0\n', '  xterm:\n    path: third_party/xterm\n', 1),
+        ('flutter/pubspec.lock', """      name: xterm
+      sha256: "168dfedca77cba33fdb6f52e2cd001e9fde216e398e89335c19b524bb22da3a2"
+      url: "https://pub.dev"
+    source: hosted
+""", """      path: "third_party/xterm"
+      relative: true
+    source: path
+""", 1),
+        # Calls into the core run on several threads, so two quick ones could swap
+        # places. One call at a time keeps what was typed in order.
+        (typing, '  final _inputBuffer = <String>[];\n', """  final _inputBuffer = <String>[];
+
+  // What was typed and waits for the call before it, so that the order stays.
+  final _typed = StringBuffer();
+  bool _sending = false;
+""", 1),
+        (typing, """      // Send user input to remote terminal
+      try {
+        await bind.sessionSendTerminalInput(
+          sessionId: parent.sessionId,
+          terminalId: terminalId,
+          data: data,
+        );
+      } catch (e) {
+        debugPrint('[TerminalModel] Error sending terminal input: $e');
+      }
+""", """      // Send user input to remote terminal
+      _typed.write(data);
+      if (_sending) return;
+      _sending = true;
+      while (_typed.isNotEmpty && !_disposed) {
+        final next = _typed.toString();
+        _typed.clear();
+        try {
+          await bind.sessionSendTerminalInput(
+            sessionId: parent.sessionId,
+            terminalId: terminalId,
+            data: next,
+          );
+        } catch (e) {
+          debugPrint('[TerminalModel] Error sending terminal input: $e');
+        }
+      }
+      _sending = false;
+""", 1),
+        (typing, """    final buffer = List<String>.from(_inputBuffer);
+    _inputBuffer.clear();
+
+    for (final data in buffer) {
+      try {
+        await bind.sessionSendTerminalInput(
+          sessionId: parent.sessionId,
+          terminalId: terminalId,
+          data: data,
+        );
+      } catch (e) {
+        debugPrint('[TerminalModel] Error sending buffered input: $e');
+      }
+    }
+""", """    final data = _inputBuffer.join();
+    _inputBuffer.clear();
+    if (data.isNotEmpty) await _sendInputPayload(data);
+""", 1),
+        # The tests of the base program know the new button and the new words.
+        ('flutter/test/remote_id_autocomplete_test.dart',
+         "  bool mainIsOptionFixed({required String key, dynamic hint}) => false;\n",
+         "  bool mainIsOptionFixed({required String key, dynamic hint}) => false;\n"
+         "  @override\n  String mainGetBuildinOption({required String key, dynamic hint}) => '';\n", 1),
+        ('flutter/test/shortcut_model_test.dart', "'Terminal (beta)'", "'PowerShell / Terminal'", 2),
 
         # ------------------------------------------------ 4. messages and troubleshooter
+        # Plain words for the messages that a person can meet.
+        ('src/lang/en.rs', '    ].iter().cloned().collect();\n',
+         ''.join(f'        ("{old}", "{new}"),\n' for old, new in PLAIN_WORDS)
+         + '    ].iter().cloned().collect();\n', 1),
         # "... install (1).exe" is the installer too.
         ('src/common.rs', 'name.to_lowercase().ends_with("install.exe")',
          'std::path::Path::new(name)\n            .file_name()\n'
@@ -317,24 +590,37 @@ def changes(name):
         }
     }
 """, 1),
+        (window, '#include "utils.h"\n', '#include "soni_start.h"\n#include "utils.h"\n', 1),
         (window, '  HINSTANCE hInstance = LoadLibraryA("liboldname.dll");\n  if (!hInstance)\n  {\n',
-         f"""  // No Windows error boxes: one clear message instead.
-  ::SetErrorMode(::GetErrorMode() | SEM_FAILCRITICALERRORS);
+         """  soni::NoErrorBoxes();
   HINSTANCE hInstance = LoadLibraryA("liboldname.dll");
   if (!hInstance)
-  {{
-    const std::wstring error = std::to_wstring(::GetLastError());
-    const std::wstring arguments(command_line ? command_line : L"");
-    // Only when a person opened the window, not for the background service.
-    if (arguments.empty() || arguments.rfind(L"--install", 0) == 0) {{
-      const std::wstring text =
-          L"{name} cannot start. A part of it is missing or is blocked on "
-          L"this computer (Windows error " + error + L").\\n\\n"
-          L"Open {helper} from the Start menu, or tell your {name} "
-          L"administrator.";
-      ::MessageBoxW(nullptr, text.c_str(), L"{name}",
-                    MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
-    }}
+  {
+    const DWORD error = ::GetLastError();
+    if (soni::OpenedByPerson(command_line)) {
+      soni::SayCannotStart(L"liboldname.dll", error);
+    }
+""", 1),
+        (window, '  free_c_args(c_args, args_len);\n', """  free_c_args(c_args, args_len);
+  // The "--cm" window belongs to the background service, so say nothing there.
+  if (!soni::LoadWindowParts(!soni::StartsWith(command_line, L"--cm"))) {
+    return EXIT_FAILURE;
+  }
+""", 1),
+        # Windows would load these files, and complain about them, before the program starts.
+        ('flutter/windows/CMakeLists.txt', 'include(flutter/generated_plugins.cmake)\n',
+         """include(flutter/generated_plugins.cmake)
+
+# runner/soni_start.h loads the window and its plugins and says what is wrong
+# when Windows refuses one of them.
+set(WINDOW_PARTS "flutter_windows.dll")
+target_link_libraries(${BINARY_NAME} PRIVATE delayimp)
+target_link_options(${BINARY_NAME} PRIVATE "/DELAYLOAD:flutter_windows.dll")
+foreach(plugin ${FLUTTER_PLUGIN_LIST})
+  string(APPEND WINDOW_PARTS "/${plugin}_plugin.dll")
+  target_link_options(${BINARY_NAME} PRIVATE "/DELAYLOAD:${plugin}_plugin.dll")
+endforeach(plugin)
+target_compile_definitions(${BINARY_NAME} PRIVATE "WINDOW_PARTS=L\\"${WINDOW_PARTS}\\"")
 """, 1),
         (win, """    let mut reg_value_desktop_shortcuts = "0".to_owned();
 """, f"""    let (helper_shortcut_commands, helper_shortcut_file) = staged_shortcut_commands(

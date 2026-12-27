@@ -68,8 +68,8 @@ namespace SoniTroubleshooter
                             else if (a == "clock") SetClock(say);
                             else if (a == "keys") AllowKeys(say);
                             else if (a == "restart") Restart(say);
-                            else if (a == "allow") { Allow(say); ReadOptions(w); }
-                            else if (a == "read") ReadOptions(w);
+                            else if (a == "allow") { Allow(say); SendOptions(w); }
+                            else if (a == "read") SendOptions(w);
                         }
                         catch (Exception e) { say("This did not work: " + e.Message); }
                     }
@@ -162,8 +162,9 @@ namespace SoniTroubleshooter
         }
 
         /// Only the settings that the list shows. Never a password.
-        static void ReadOptions(StreamWriter w)
+        public static Dictionary<string, string> ReadOptions()
         {
+            Dictionary<string, string> all = new Dictionary<string, string>();
             string file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"ServiceProfiles\LocalService\AppData\Roaming\SoniDesktop\config\SoniDesktop2.toml");
             List<string> names = new List<string>(new[] { "access-mode", "stop-service" });
             for (int i = 0; i < Checker.Permissions.GetLength(0); i++) names.Add(Checker.Permissions[i, 0]);
@@ -171,9 +172,11 @@ namespace SoniTroubleshooter
             foreach (string n in names)
             {
                 Match m = Regex.Match(text, "^" + Regex.Escape(n) + @"\s*=\s*['""]([A-Za-z-]*)['""]", RegexOptions.Multiline);
-                w.WriteLine("OPT|" + n + "|" + (m.Success ? m.Groups[1].Value : ""));
+                all[n] = m.Success ? m.Groups[1].Value : "";
             }
+            return all;
         }
+        static void SendOptions(StreamWriter w) { foreach (KeyValuePair<string, string> o in ReadOptions()) w.WriteLine("OPT|" + o.Key + "|" + o.Value); }
     }
 
     /// Gets the newest installer with a code, or takes a file from a USB stick.
@@ -192,51 +195,87 @@ namespace SoniTroubleshooter
                 using (Stream s = q.GetRequestStream()) s.Write(body, 0, body.Length);
                 using (HttpWebResponse a = (HttpWebResponse)q.GetResponse()) return a.StatusCode == HttpStatusCode.OK && App.Value(App.Read(a), "open") == "yes" ? null : "The server did not accept this. Try again.";
             }
-            catch (WebException e)
+            catch (WebException e) { return Refused(e); }
+        }
+
+        /// The sentence of the server. Without one, something between here and the server refused.
+        static string Refused(WebException e)
+        {
+            HttpWebResponse a = e.Response as HttpWebResponse;
+            if (a == null) return "The server does not answer. Check the Internet connection.";
+            using (a)
             {
-                if (e.Response == null) return "The server does not answer. Check the Internet connection.";
-                using (e.Response) return App.Value(App.Read(e.Response), "message") ?? "The server did not accept this code.";
+                if ((int)a.StatusCode >= 500) return "The Soni server has a problem right now. Try again in a few minutes.";
+                return App.Value(App.Read(a), "message") ?? "The server refused this computer. It only accepts computers in the United States, and a VPN can be the reason.";
             }
+        }
+
+        HttpWebResponse Open()
+        {
+            HttpWebRequest q = App.Ask(App.Downloads + "/get/windows"); q.CookieContainer = Cookies; q.Accept = "application/json";
+            try { return (HttpWebResponse)q.GetResponse(); }
+            catch (WebException e) { throw new InvalidDataException(Refused(e)); }
         }
 
         public void Get(string file, Action<int> progress)
         {
-            HttpWebRequest q = App.Ask(App.Downloads + "/get/windows"); q.CookieContainer = Cookies;
-            using (HttpWebResponse a = (HttpWebResponse)q.GetResponse())
+            using (HttpWebResponse a = Open())
             using (Stream s = a.GetResponseStream())
             using (FileStream f = new FileStream(file, FileMode.CreateNew))
             {
                 if (a.StatusCode != HttpStatusCode.OK) throw new InvalidDataException("The server did not send the installer.");
                 byte[] part = new byte[81920]; long got = 0; int n, last = -1;
-                while ((n = s.Read(part, 0, part.Length)) > 0)
+                while ((n = Next(s, part)) > 0)
                 {
                     f.Write(part, 0, n); got += n;
                     int now = a.ContentLength > 0 ? (int)(got * 100 / a.ContentLength) : 0;
                     if (now != last) { last = now; progress(now); }
                     if (got > 500000000) throw new InvalidDataException("The file is too large.");
                 }
+                if (a.ContentLength > 0 && got != a.ContentLength) throw new InvalidDataException(Stopped);
             }
+        }
+
+        const string Stopped = "The download stopped. Check the Internet connection and try again.";
+        static int Next(Stream s, byte[] part)
+        {
+            try { return s.Read(part, 0, part.Length); }
+            catch (IOException) { throw new InvalidDataException(Stopped); }
+            catch (WebException) { throw new InvalidDataException(Stopped); }
+        }
+
+        /// What the newest build is, for a file that must be checked against it.
+        public static Newest Ask()
+        {
+            try { return App.GetNewest(); }
+            catch (WebException) { throw new InvalidDataException("The server does not answer, so the installer cannot be checked. Check the Internet connection."); }
         }
 
         /// Installs and waits until the new files are there. Gives null when all is well.
         public static string Install(string installer, Newest want, Action<string> say)
         {
-            if (App.Hash(installer) != want.InstallerHash) return "This file is not the newest Soni Desktop installer, so it was not started. Get it again from the downloads page.";
-            say("Windows asks for permission now. Press Yes.");
-            ProcessStartInfo how = new ProcessStartInfo(installer, "--silent-install"); how.UseShellExecute = true; how.Verb = "runas";
             int code;
-            try { using (Process p = Process.Start(how)) { say("Installing. This takes about a minute..."); if (!p.WaitForExit(120000)) return "The installer did not finish."; code = p.ExitCode; } }
-            catch (System.ComponentModel.Win32Exception e)
+            // Stays open until the installer ends, so that nothing can put another file in the place of the checked one.
+            using (new FileStream(installer, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
-                if (e.NativeErrorCode == 1223) return "The installation was cancelled.";
-                return "Windows does not start the installer: " + e.Message;
+                if (App.Hash(installer) != want.InstallerHash) return "This file is not the newest Soni Desktop installer, so it was not started. Get it again from the downloads page.";
+                say("Windows asks for permission now. Press Yes.");
+                ProcessStartInfo how = new ProcessStartInfo(installer, "--silent-install"); how.UseShellExecute = true; how.Verb = "runas";
+                try { using (Process p = Process.Start(how)) { say("Installing. This takes about a minute..."); if (!p.WaitForExit(120000)) return "The installer did not finish."; code = p.ExitCode; } }
+                catch (System.ComponentModel.Win32Exception e)
+                {
+                    if (e.NativeErrorCode == 1223) return "The installation was cancelled.";
+                    return "Windows does not start the installer: " + e.Message;
+                }
             }
             if (code != 0) return "Windows or a security program blocked a part of the app, so nothing was installed. Open the installer by hand to see which part.";
+            // The installer goes on for a moment after it ends. Without a hash nothing tells the old files from the new ones.
+            if (want.LibraryHash == null) Thread.Sleep(20000);
             for (int i = 0; i < 90; i++)
             {
                 try
                 {
-                    if (File.Exists(App.Library) && App.Hash(App.Library) == want.LibraryHash)
+                    if (App.Has(want))
                         using (ServiceController s = new ServiceController(App.ServiceName)) if (s.Status == ServiceControllerStatus.Running) { Thread.Sleep(3000); return null; }
                 }
                 catch (IOException) { }

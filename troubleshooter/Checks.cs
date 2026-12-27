@@ -138,9 +138,19 @@ namespace SoniTroubleshooter
                 Newest n = new Newest();
                 n.Version = Value(json, "version"); n.Date = Value(json, "date");
                 n.InstallerHash = Value(json, "windows_installer_sha256"); n.LibraryHash = Value(json, "windows_library_sha256");
-                if (!Regex.IsMatch(n.InstallerHash ?? "", "^[0-9a-f]{64}$")) throw new InvalidDataException("no answer about the newest build");
+                if (!Regex.IsMatch(n.InstallerHash ?? "", "^[0-9a-f]{64}$")) throw new InvalidDataException("The server does not say which build is the newest.");
+                if (!Regex.IsMatch(n.LibraryHash ?? "", "^[0-9a-f]{64}$")) n.LibraryHash = null;
                 return n;
             }
+        }
+
+        /// Compares the file itself. Without its hash the version number has to do.
+        public static bool Has(Newest n)
+        {
+            if (!Installed || !File.Exists(Library)) return false;
+            if (n.LibraryHash != null) return Hash(Library) == n.LibraryHash;
+            FileVersionInfo v = FileVersionInfo.GetVersionInfo(Program);
+            return v.FileMajorPart + "." + v.FileMinorPart + "." + v.FileBuildPart == n.Version;
         }
     }
 
@@ -335,8 +345,9 @@ namespace SoniTroubleshooter
             try { Latest = App.GetNewest(); }
             catch (Exception e) { Trace.WriteLine(e); newest.Set(State.Info, "The newest version could not be looked up."); return; }
             if (!App.Installed) { newest.Set(State.Bad, "Soni Desktop is not installed here.", "install", "Install"); return; }
-            if (File.Exists(App.Library) && App.Hash(App.Library) == Latest.LibraryHash) newest.Set(State.Good, "Up to date (" + Latest.Version + ", " + Latest.Date + ")");
-            else newest.Set(State.Warn, "A newer build is ready (" + Latest.Version + ", " + Latest.Date + ").", "install", "Update");
+            string name = Latest.Version + (Latest.Date == null ? "" : ", " + Latest.Date);
+            if (App.Has(Latest)) newest.Set(State.Good, "Up to date (" + name + ")");
+            else newest.Set(State.Warn, "A newer build is ready (" + name + ").", "install", "Update");
         }
 
         // ------------------------------------------------------------ the app
@@ -407,12 +418,12 @@ namespace SoniTroubleshooter
             {
                 using (ServiceController s = new ServiceController(App.ServiceName))
                 {
-                    if (s.Status != ServiceControllerStatus.Running) service.Set(State.Bad, "It is stopped, so nobody can connect to this computer.", "service", "Start");
+                    if (s.Status != ServiceControllerStatus.Running) service.Set(State.Bad, "It is stopped. Nobody can connect while the Soni Desktop window is closed.", "service", "Start");
                     else if (s.StartType != ServiceStartMode.Automatic) service.Set(State.Warn, "It runs, but does not start with Windows.", "service", "Repair");
                     else service.Set(State.Good, "Runs, and starts with Windows");
                 }
             }
-            catch (InvalidOperationException) { service.Set(State.Bad, "It was switched off or removed, so nobody can connect to this computer.", "service", "Switch on"); }
+            catch (InvalidOperationException) { service.Set(State.Bad, "It was switched off or removed. Nobody can connect while the Soni Desktop window is closed.", "service", "Switch on"); }
         }
 
         [DllImport("powrprof")] static extern uint PowerGetActiveScheme(IntPtr key, out IntPtr scheme);
@@ -481,6 +492,7 @@ namespace SoniTroubleshooter
         public void Allowed()
         {
             if (!App.Installed) { rights.Set(State.Info, "Is set up when the app is installed."); return; }
+            if (Repair.IsAdministrator) Options = Repair.ReadOptions();
             if (Options == null) { rights.Set(State.Info, "Windows shows this only to an administrator.", "read", "Show"); return; }
             List<string> on = new List<string>(), off = new List<string>();
             for (int i = 0; i < Permissions.GetLength(0); i++)
