@@ -785,6 +785,47 @@ fn record_once() {
 
         // Note: On Windows with user_token, we use helper mode (handle_open_with_helper)
 """, 1),
+        # Windows: "exit" did not close the window. The helper waited for the service to close
+        # the input, and the service waited for the helper to end.
+        ('src/server/terminal_helper.rs', 'let pty_master_clone = pty_master.clone();',
+         'let pty_master_clone = Arc::downgrade(&pty_master);', 1),
+        ('src/server/terminal_helper.rs', """                        if let Ok(master) = pty_master_clone.lock() {
+                            let _ = master.resize(PtySize {
+                                rows,
+                                cols,
+                                pixel_width: 0,
+                                pixel_height: 0,
+                            });
+                        }
+""", """                        if let Some(master) = pty_master_clone.upgrade() {
+                            if let Ok(master) = master.lock() {
+                                let _ = master.resize(PtySize {
+                                    rows,
+                                    cols,
+                                    pixel_width: 0,
+                                    pixel_height: 0,
+                                });
+                            };
+                        }
+""", 1),
+        ('src/server/terminal_helper.rs', """    exiting.store(true, Ordering::SeqCst);
+
+    // Wait for threads
+    let _ = input_thread.join();
+    let _ = output_thread.join();
+
+    // pty_master will be dropped here, releasing PTY resources
+    drop(pty_master);
+""", """    // The output ends when the pseudoconsole is closed. It is read to its end, so the
+    // last lines still arrive.
+    drop(pty_master);
+    let _ = output_thread.join();
+
+    exiting.store(true, Ordering::SeqCst);
+    // Not joined: this thread reads until the service closes its pipe, and the service
+    // does that only after this process has ended.
+    drop(input_thread);
+""", 1),
         # The tests of the base program know the new button and the new words.
         ('flutter/test/remote_id_autocomplete_test.dart',
          "  bool mainIsOptionFixed({required String key, dynamic hint}) => false;\n",
