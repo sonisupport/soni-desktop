@@ -554,6 +554,9 @@ def changes(name):
         ('flutter/lib/desktop/pages/desktop_setting_page.dart',
          "            _OptionCheckBox(context, 'Enable terminal', kOptionEnableTerminal,\n",
          "            _OptionCheckBox(\n                context, 'Enable PowerShell / Terminal', kOptionEnableTerminal,\n", 1),
+        # The window on the other computer that shows who is connected.
+        ('flutter/lib/desktop/pages/server_page.dart', 'translate("Terminal"),\n',
+         'isWindows ? \'PowerShell\' : translate("Terminal"),\n', 1),
         # The command line window doubled letters when someone typed fast, and Enter
         # could overtake the last letter. The copy in third_party/xterm is version
         # 4.0.0 with that repaired.
