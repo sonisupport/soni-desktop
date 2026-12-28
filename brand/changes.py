@@ -1056,6 +1056,19 @@ showCmWindow({bool isStartup = false}) async {
          '        self.setFrame(windowFrame, display: true)\n',
          '        if CommandLine.arguments.contains("--cm") {\n            self.alphaValue = 0\n        }\n'
          '        self.setFrame(windowFrame, display: true)\n', 1),
+        # Mac: when the background service is added, the open window closes and starts again. The
+        # window part was shut down on one thread while exit() on another removed what it needs.
+        # Now and then that ended with the message "quit unexpectedly". _exit() leaves at once.
+        ('src/ipc.rs', """                    // in case below exit failed
+                    crate::platform::quit_gui();
+""", """                    #[cfg(target_os = "macos")]
+                    unsafe {
+                        hbb_common::libc::_exit(-1)
+                    };
+                    // in case below exit failed
+                    #[cfg(not(target_os = "macos"))]
+                    crate::platform::quit_gui();
+""", 1),
         # Linux: the window exists but is not shown. Flutter starts with the part it draws on.
         ('flutter/linux/my_application.cc', """  gtk_widget_show(GTK_WIDGET(window));
   gtk_widget_show(GTK_WIDGET(view));
