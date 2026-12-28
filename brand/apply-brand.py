@@ -32,7 +32,8 @@ Copyright (C) Purslane Tech Pte. Ltd. and its contributors.
 Modified by {MAKER}, December 2026: name, icons, server settings and links,
 a live connection light, one list with all permissions, PowerShell buttons and
 typing without doubled letters there, clear messages instead of Windows error
-boxes, and a troubleshooter.
+boxes, a troubleshooter, and no window on the other computer when somebody
+connects to it.
 
 It is distributed under the GNU Affero General Public License, version 3,
 in the hope that it will be useful, but WITHOUT ANY WARRANTY.

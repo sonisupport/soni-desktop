@@ -8,6 +8,7 @@ are in the folder extra. Each entry: file, old text, new text, how often.
 2. All permissions are asked at the first start.
 3. PowerShell is easy to find and has its own name.
 4. A clear message instead of Windows error boxes, and a troubleshooter.
+5. No window opens on the other computer when somebody connects to it.
 """
 WORDS = "import 'package:flutter_hbb/common/widgets/soni_words.dart';\n"
 LIVE = "import 'package:flutter_hbb/desktop/widgets/soni_live.dart';\n"
@@ -145,6 +146,8 @@ def changes(name):
     common = 'flutter/lib/common.dart'
     signin = 'flutter/lib/common/widgets/login.dart'
     settings = 'flutter/lib/desktop/pages/desktop_setting_page.dart'
+    start = 'flutter/lib/main.dart'
+    server = 'flutter/lib/models/server_model.dart'
     helper = f'{name} Troubleshooter'
     return [
         # ------------------------------------------------ 1. live light
@@ -981,4 +984,99 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "WINDOW_PARTS=L\\"${WINDOW_PAR
         (win, 'files: vec![mk_shortcut_file, uninstall_shortcut_file, tray_shortcut_file],',
          'files: vec![\n                mk_shortcut_file,\n                uninstall_shortcut_file,\n'
          '                helper_shortcut_file,\n                tray_shortcut_file,\n            ],', 1),
+        # ------------------------------------------------ 5. quiet connections
+        # The "--cm" process serves every connection and also moves the files, so it must run.
+        # Its window stays hidden, except where somebody has to press Accept first. With "N"
+        # in the option allow-hide-cm it opens again.
+        ('libs/hbb_common/src/password_security.rs', """    approve_mode() == ApproveMode::Password
+        && verification_method() == VerificationMethod::OnlyUsePermanentPassword
+        && crate::config::option2bool("allow-hide-cm", &Config::get_option("allow-hide-cm"))
+""", """    let needs_click = match approve_mode() {
+        ApproveMode::Click => true,
+        ApproveMode::Both => !has_valid_password(),
+        ApproveMode::Password => false,
+    };
+    !needs_click && Config::get_option("allow-hide-cm") != "N"
+""", 1),
+        (start, """  final hide = await bind.cmGetConfig(name: "hide_cm") == 'true';
+""", """  // Without an answer it stays hidden too.
+  final hide = await bind.cmGetConfig(name: "hide_cm") != 'false';
+""", 1),
+        (start, """bool _isCmReadyToShow = false;
+
+showCmWindow({bool isStartup = false}) async {
+  if (isStartup) {
+""", """bool _isCmReadyToShow = false;
+// The system makes the window hidden. Nothing touches it before it is needed for
+// the first time, because even hiding it would show it for a moment.
+bool _isCmUntouched = true;
+
+showCmWindow({bool isStartup = false}) async {
+  if (isStartup || _isCmUntouched) {
+    _isCmUntouched = false;
+    _isCmReadyToShow = false;
+""", 1),
+        (start, """  if (isStartup) {
+    WindowOptions windowOptions = getHiddenTitleBarWindowOptions(
+        size: kConnectionManagerWindowSizeClosedChat);
+    windowManager.setOpacity(0);
+    await windowManager.waitUntilReadyToShow(windowOptions, null);
+    bind.mainHideDock();
+    await windowManager.minimize();
+    await windowManager.hide();
+    _isCmReadyToShow = true;
+  } else if (_isCmReadyToShow) {
+""", """  if (isStartup) {
+    _isCmReadyToShow = true;
+  } else if (_isCmReadyToShow && !_isCmUntouched) {
+""", 1),
+        # A connection can come in before the program knows the answer to "hide_cm".
+        (server, '  bool hideCm = false;\n', '  bool hideCm = desktopType == DesktopType.cm;\n', 1),
+        # A call from the helper opens the window, like a chat message does.
+        (server, """            Future.delayed(Duration.zero, () {
+              windowOnTop(null);
+            });
+""", """            Future.delayed(Duration.zero, () async {
+              await showCmWindow();
+              windowOnTop(null);
+            });
+""", 1),
+        # Mac: this process must not take the focus, and its window is clear until it is shown.
+        ('flutter/macos/Runner/AppDelegate.swift',
+         '        NSApplication.shared.activate(ignoringOtherApps: true);\n',
+         '        if !CommandLine.arguments.contains("--cm") {\n'
+         '            NSApplication.shared.activate(ignoringOtherApps: true);\n        }\n', 1),
+        ('flutter/macos/Runner/MainFlutterWindow.swift',
+         '        self.setFrame(windowFrame, display: true)\n',
+         '        if CommandLine.arguments.contains("--cm") {\n            self.alphaValue = 0\n        }\n'
+         '        self.setFrame(windowFrame, display: true)\n', 1),
+        # Linux: the window exists but is not shown. Flutter starts with the part it draws on.
+        ('flutter/linux/my_application.cc', """  gtk_widget_show(GTK_WIDGET(window));
+  gtk_widget_show(GTK_WIDGET(view));
+""", """  if (gIsConnectionManager) {
+    gtk_widget_show(GTK_WIDGET(view));
+    GtkWidget* area = find_gl_area(GTK_WIDGET(view));
+    gtk_widget_realize(area != NULL ? area : GTK_WIDGET(view));
+  } else {
+    gtk_widget_show(GTK_WIDGET(window));
+    gtk_widget_show(GTK_WIDGET(view));
+  }
+""", 1),
+        # Windows: no busy mouse pointer while the service starts this process.
+        ('src/platform/windows.cc', 'si.dwFlags = STARTF_USESHOWWINDOW;',
+         'si.dwFlags = STARTF_USESHOWWINDOW | STARTF_FORCEOFFFEEDBACK;', 1),
+        # Nobody there sees a question any more, so the helper cannot ask for a click.
+        (card, """    menuItems.add(MenuEntryDivider<String>());
+    menuItems.add(_requestApprovalAction(context));
+    // menuItems.add(await _openNewConnInOptAction(peer.id));
+    if (!isWeb) {
+""", """    // menuItems.add(await _openNewConnInOptAction(peer.id));
+    if (!isWeb) {
+      menuItems.add(MenuEntryDivider<String>());
+""", 1),
+        (connect, """                                      .followedBy([
+                                        MenuEntryDivider<String>(),
+                                        _requestApprovalMenu(context),
+                                      ])
+""", '', 1),
     ]
