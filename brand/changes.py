@@ -1071,6 +1071,25 @@ showCmWindow({bool isStartup = false}) async {
         # Windows: no busy mouse pointer while the service starts this process.
         ('src/platform/windows.cc', 'si.dwFlags = STARTF_USESHOWWINDOW;',
          'si.dwFlags = STARTF_USESHOWWINDOW | STARTF_FORCEOFFFEEDBACK;', 1),
+        # The same for the process that runs PowerShell.
+        ('src/server/terminal_helper.rs', '                STARTUPINFOW,\n            },\n',
+         '                STARTF_FORCEOFFFEEDBACK, STARTUPINFOW,\n            },\n', 1),
+        ('src/server/terminal_helper.rs', '    si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;\n',
+         '    si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;\n'
+         '    si.dwFlags = STARTF_FORCEOFFFEEDBACK;\n', 1),
+        # Windows: a hidden window can take the keyboard too, and then nothing arrives where the
+        # person types. WM_ACTIVATE gives this one the focus as soon as it is shown.
+        ('flutter/windows/runner/win32_window.cpp', 'static int g_active_window_count = 0;\n',
+         'static int g_active_window_count = 0;\n\n'
+         '// The window of "--cm" starts hidden and must not take the keyboard then.\n'
+         'static bool g_starts_hidden = false;\n', 1),
+        ('flutter/windows/runner/win32_window.cpp',
+         '  if (!showOnTaskBar) {\n    // hide from taskbar\n',
+         '  if (!showOnTaskBar) {\n    g_starts_hidden = true;\n    // hide from taskbar\n', 1),
+        ('flutter/windows/runner/win32_window.cpp',
+         '             frame.bottom - frame.top, true);\n\n  SetFocus(child_content_);\n}\n',
+         '             frame.bottom - frame.top, true);\n\n'
+         '  if (!g_starts_hidden) {\n    SetFocus(child_content_);\n  }\n}\n', 1),
         # Nobody there sees a question any more, so the helper cannot ask for a click.
         (card, """    menuItems.add(MenuEntryDivider<String>());
     menuItems.add(_requestApprovalAction(context));
