@@ -209,9 +209,18 @@ if ($Part -ne 'refused') {
     & $exe --password $env:SONI_TRY_PASSWORD | Out-Null
     # An administrator of this computer, for PowerShell as administrator.
     New-LocalUser sonitest -Password (ConvertTo-SecureString $env:SONI_TRY_PASSWORD -AsPlainText -Force) | Out-Null; Add-LocalGroupMember Administrators sonitest
+    # Only the part near the clock runs, like on most computers, and somebody works here meanwhile.
+    Stop-App; $stop = "$env:TEMP\watch-stop.txt"
+    $watch = Start-Process powershell -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSScriptRoot\watch-windows.ps1`"", '-Out', "`"$Out`"", '-Stop', "`"$stop`""
     "      waiting $Wait minutes on $env:COMPUTERNAME"
     $end = (Get-Date).AddMinutes($Wait); $n = 0
     while ((Get-Date) -lt $end -and -not (Test-Path "$env:PUBLIC\done.txt")) { Start-Sleep 20; $n++; Save-Screen ("win-6-helper-{0:00}" -f $n) }
+    Set-Content $stop 'stop'; [void]$watch.WaitForExit(20000)
+    $notes = @(Get-Content "$Out\watch.txt" -ErrorAction SilentlyContinue); $notes | ForEach-Object { "      $_" }
+    Test-Point 'somebody worked here meanwhile' ([bool]($notes -match ' begin$') -and [bool]($notes -match ' text: '))
+    Test-Point 'no window of the app came up' (-not ($notes -match ' (window|told shown): sonidesktop '))
+    Test-Point 'the app never took the keyboard' (-not ($notes -match ' (front|told front): sonidesktop '))
+    Test-Point 'every letter typed here arrived' ([bool]($notes -match ' text: complete'))
     foreach ($kind in @('soni-try', 'PowerShell'), @('soni-try-admin', 'PowerShell as administrator'), @('soni-try-typed', 'the keyboard on this screen')) {
       Get-Content "$env:PUBLIC\$($kind[0]).txt" -ErrorAction SilentlyContinue | ForEach-Object { "      $($kind[1]): $_" }
       Test-Point "the helper used $($kind[1])" (Test-Path "$env:PUBLIC\$($kind[0]).txt")
