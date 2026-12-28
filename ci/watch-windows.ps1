@@ -28,6 +28,7 @@ public class SoniWatch : Form
     [DllImport("user32")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32")] static extern IntPtr GetAncestor(IntPtr h, uint what);
     [DllImport("user32")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32")] static extern bool ShowWindow(IntPtr h, int how);
     [DllImport("user32")] static extern bool GetWindowRect(IntPtr h, out Box r);
     [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n);
@@ -63,6 +64,9 @@ public class SoniWatch : Form
         heard = Hear; SetWinEventHook(0x8002, 0x8002, IntPtr.Zero, heard, 0, 0, 0); SetWinEventHook(3, 3, IntPtr.Zero, heard, 0, 0, 0);
         timer.Interval = 15; timer.Tick += Tick; timer.Start();
     }
+    // The console of this script is started hidden, and Windows then hides the first window of the
+    // program too. The second call counts.
+    protected override void OnShown(EventArgs e) { base.OnShown(e); ShowWindow(Handle, 1); Activate(); }
     // The log of a run is public, so it shows no number that could be an address or an ID.
     void Say(string text)
     {
