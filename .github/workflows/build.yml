@@ -8,6 +8,10 @@ on:
         type: choice
         options: [all, windows, mac]
         default: all
+      build:
+        description: "Build number, only for a test of the updates (12 digits)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -18,6 +22,7 @@ env:
   VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
   VCPKG_DISABLE_METRICS: "1"
   SONI_SETTINGS: ${{ secrets.SONI_SETTINGS }}
+  SONI_BUILD: ${{ inputs.build }}
 
 jobs:
   # The glue code between the app window and the app core.

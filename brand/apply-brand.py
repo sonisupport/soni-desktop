@@ -9,6 +9,7 @@ The name of the base program is in ci/versions.env and nowhere else. In this
 script it is written as OldName, oldname and so on.
 Server settings come from the environment, so that they are not in this script:
   SONI_ID_SERVER, SONI_RELAY_SERVER, SONI_API_SERVER, SONI_SERVER_KEY
+SONI_BUILD, when it is set, is the build number for a test. See build_number.
 The script stops when a patch point is not exactly as expected.
 """
 import importlib.util
@@ -17,6 +18,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
 NAME = 'Soni Desktop'          # what people see
 CODE = 'SoniDesktop'           # files, folders, services
@@ -32,8 +34,10 @@ Copyright (C) Purslane Tech Pte. Ltd. and its contributors.
 Modified by {MAKER}, December 2026: name, icons, server settings and links,
 a live connection light, one list with all permissions, PowerShell buttons and
 typing without doubled letters there, clear messages instead of Windows error
-boxes, a troubleshooter, and no window on the other computer when somebody
-connects to it.
+boxes, a troubleshooter, no window on the other computer when somebody
+connects to it, an access code with which the administrators, and the people
+they allow, can connect, and updates that a Windows computer gets by itself
+from the control panel.
 
 It is distributed under the GNU Affero General Public License, version 3,
 in the hope that it will be useful, but WITHOUT ANY WARRANTY.
@@ -80,6 +84,19 @@ def orig(text):
     for word, name in FORMS:
         text = text.replace(word, name)
     return text
+
+
+def build_number():
+    """The time of the last change to this recipe, in UTC: 202612281630.
+    An installed app takes an update only when the number of that is higher."""
+    number = os.environ.get('SONI_BUILD', '').strip()
+    if not number:
+        out = subprocess.run(['git', '-c', 'safe.directory=*', '-C', HERE, 'log', '-1', '--format=%ct'],
+                             capture_output=True, check=True)
+        number = time.strftime('%Y%m%d%H%M', time.gmtime(int(out.stdout)))
+    if not re.fullmatch(r'20\d{10}', number):
+        sys.exit('The build number is not usable: ' + number)
+    return number
 
 
 def tracked(root):
@@ -559,7 +576,15 @@ def main():
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
                 shutil.copyfile(src, dest)
                 copied[part] += 1
-    print(f'files changed: {changed}, renamed: {len(renamed)}, icons: {copied["icons"]}, new files: {copied["extra"]}')
+    path = os.path.join(root, 'src/updater/soni.rs')
+    text = read(path).decode('utf-8')
+    if text.count('const BUILD: u64 = 0;') != 1:
+        sys.exit('No place for the build number.')
+    number = build_number()
+    write(path, text.replace('const BUILD: u64 = 0;', f'const BUILD: u64 = {number};').encode('utf-8'))
+
+    print(f'files changed: {changed}, renamed: {len(renamed)}, icons: {copied["icons"]}, new files: {copied["extra"]}, '
+          f'build number: {number}')
     for r in renamed:
         print('  renamed', r)
 

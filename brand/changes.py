@@ -9,6 +9,8 @@ are in the folder extra. Each entry: file, old text, new text, how often.
 3. PowerShell is easy to find and has its own name.
 4. A clear message instead of Windows error boxes, and a troubleshooter.
 5. No window opens on the other computer when somebody connects to it.
+6. An access code for the panel, next to the passwords of the computer.
+7. Windows computers update themselves from the panel.
 """
 WORDS = "import 'package:flutter_hbb/common/widgets/soni_words.dart';\n"
 LIVE = "import 'package:flutter_hbb/desktop/widgets/soni_live.dart';\n"
@@ -1117,4 +1119,157 @@ showCmWindow({bool isStartup = false}) async {
                                         _requestApprovalMenu(context),
                                       ])
 """, '', 1),
+
+        # ------------------------------------------------ 6. access code
+        # The panel opens a computer for administrators and for the people they allow, without a
+        # password that somebody has to read out. extra/src/soni_access.rs works the code out.
+        ('src/lib.rs', 'mod auth_2fa;\n', 'mod auth_2fa;\nmod soni_access;\n', 1),
+        ('src/server/connection.rs', """        false
+    }
+
+    fn is_recent_session(&mut self, tfa: bool) -> bool {
+""", """        if crate::soni_access::code().map_or(false, |code| self.validate_password_plain(&code)) {
+            self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::PermanentPassword);
+            // "Trust this device" belongs to a password that somebody has set here.
+            self.lr.trusted_device_v2_supported = false;
+            self.lr.hwid.clear();
+            return true;
+        }
+        false
+    }
+
+    fn is_recent_session(&mut self, tfa: bool) -> bool {
+""", 1),
+        ('src/server/connection.rs',
+         '                || password::approve_mode() == ApproveMode::Both && !password::has_valid_password()\n',
+         '                || password::approve_mode() == ApproveMode::Both\n'
+         '                    && !password::has_valid_password()\n'
+         '                    && crate::soni_access::code().is_none()\n', 1),
+        # The computer tells the panel its code when it checks in. After that the panel only gets
+        # a check value, and asks again when that does not fit the code it knows.
+        ('src/hbbs_http/sync.rs', '                    v["version"] = json!(crate::VERSION);\n',
+         '                    v["version"] = json!(crate::VERSION);\n'
+         '                    v["access_code"] = json!(crate::soni_access::code());\n', 1),
+        ('src/hbbs_http/sync.rs',
+         '                v["ver"] = json!(hbb_common::get_version_number(crate::VERSION));\n',
+         '                v["ver"] = json!(hbb_common::get_version_number(crate::VERSION));\n'
+         '                v["access_check"] = json!(crate::soni_access::check());\n', 1),
+        ('src/hbbs_http/sync.rs', '                        if rsp.remove("sysinfo").is_some() {\n',
+         """                        if let Some(round) = rsp.remove("access_round") {
+                            if round.as_str().map_or(false, crate::soni_access::set_round) {
+                                info_uploaded.uploaded = false;
+                            }
+                        }
+                        if rsp.remove("sysinfo").is_some() {
+""", 1),
+        # Somebody who is signed in to the app connects without a password: the panel hands out
+        # what opens the other computer. It is used once and never saved on this computer.
+        ('src/client.rs', """    SharedAb(String),
+    Undefined,
+}
+""", """    SharedAb(String),
+    Panel(Vec<u8>),
+    Undefined,
+}
+""", 1),
+        ('src/client.rs', '            PasswordSource::SharedAb(p) => Self::equal(p, password, hash),\n',
+         '            PasswordSource::SharedAb(p) => Self::equal(p, password, hash),\n'
+         '            PasswordSource::Panel(p) => p == password,\n', 1),
+        ('src/client.rs', """    // peer config password
+    if password.is_empty() {
+""", """    // access code from the panel, for somebody who is signed in to the app
+    if password.is_empty() && !lc.read().unwrap().skips_saved_password() {
+        let id = lc.read().unwrap().id.clone();
+        if let Some(h1) = crate::soni_access::from_panel(&id, &hash.salt).await {
+            lc.write().unwrap().password_source = PasswordSource::Panel(h1.clone());
+            password = h1;
+        }
+    }
+    // peer config password
+    if password.is_empty() {
+""", 1),
+        # Nobody typed the code, so nobody is told that they typed a wrong password.
+        ('src/client.rs', """        lc.write().unwrap().password = Default::default();
+        interface.msgbox("re-input-password", err, "Do you want to enter again?", "");
+        true
+""", """        lc.write().unwrap().password = Default::default();
+        if matches!(lc.read().unwrap().password_source, PasswordSource::Panel(_)) {
+            interface.msgbox("input-password", "Password Required", "", "");
+            return true;
+        }
+        interface.msgbox("re-input-password", err, "Do you want to enter again?", "");
+        true
+""", 1),
+        # The password box says which password it means.
+        ('src/lang/en.rs', '("verify_oldname_password_tip", "Verify OldName password")',
+         '("verify_oldname_password_tip", "Type the password of the computer you are connecting to. '
+         'The {name} window on that computer shows it.")'.replace('{name}', name), 1),
+        ('flutter/lib/common/widgets/dialog.dart', """          PasswordWidget(
+            controller: passwordController,
+            autoFocus: osUsernameController == null,
+          ),
+""", """          PasswordWidget(
+            controller: passwordController,
+            autoFocus: osUsernameController == null,
+            hintText: 'Password of that computer',
+          ),
+""", 1),
+        # Whoever looks at the passwords of a computer reads that there is one more way in.
+        (settings, """            if (usePassword) radios[2],
+          ]);
+""", f"""            if (usePassword) radios[2],
+            if (usePassword)
+              const Text(
+                '{name} admins, and the people they allow, can also connect with the '
+                'access code of this computer.',
+                style: TextStyle(fontSize: 12),
+              ).marginOnly(left: _kContentHMargin, top: 8, right: _kContentHMargin),
+          ]);
+""", 1),
+
+        # ------------------------------------------------ 7. updates from the panel
+        # extra/src/updater/soni.rs asks the panel for a new version. The updater of the base
+        # program only knows the versions of that project, so it does not start.
+        ('src/updater.rs', 'mod download;\n', 'mod download;\npub(crate) mod soni;\n', 1),
+        (med, '            crate::updater::start_auto_update();\n',
+         '            crate::updater::soni::start();\n', 1),
+        # The panel knows which version a computer has, and can wake it for a new one.
+        ('src/hbbs_http/sync.rs',
+         '                    v["access_code"] = json!(crate::soni_access::code());\n',
+         """                    v["access_code"] = json!(crate::soni_access::code());
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                    {
+                        v["build"] = json!(crate::updater::soni::BUILD);
+                    }
+""", 1),
+        ('src/hbbs_http/sync.rs',
+         '                v["access_check"] = json!(crate::soni_access::check());\n',
+         """                v["access_check"] = json!(crate::soni_access::check());
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                {
+                    v["build"] = json!(crate::updater::soni::BUILD);
+                }
+""", 1),
+        ('src/hbbs_http/sync.rs', '                        if rsp.remove("sysinfo").is_some() {\n',
+         """                        #[cfg(target_os = "windows")]
+                        if let Some(order) = rsp.remove("update") {
+                            crate::updater::soni::wake(order.as_str().unwrap_or_default());
+                        }
+                        if rsp.remove("sysinfo").is_some() {
+""", 1),
+        # An update by itself is quiet. Only somebody who starts one by hand hears about it.
+        ('src/core_main.rs', """                            log::error!("Failed with error: {err}");
+                            "Update failed!".to_string()
+                        }
+                    },
+                };
+""", """                            log::error!("Failed with error: {err}");
+                            "Update failed!".to_string()
+                        }
+                    },
+                };
+                if platform::is_root() {
+                    return None;
+                }
+""", 1),
     ]
