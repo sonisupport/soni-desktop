@@ -998,6 +998,12 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "WINDOW_PARTS=L\\"${WINDOW_PAR
     };
     !needs_click && Config::get_option("allow-hide-cm") != "N"
 """, 1),
+        # After files were moved it used to stay open with the list of them. Hidden, it would
+        # stay for good. Now only a message that nobody answered keeps it open.
+        ('src/server/connection.rs',
+         '        let data = if self.chat_unanswered || self.file_transferred && cfg!(feature = "flutter") {\n',
+         '        let data = if self.chat_unanswered\n'
+         '            || self.file_transferred && cfg!(feature = "flutter") && !password::hide_cm()\n        {\n', 1),
         (start, """  final hide = await bind.cmGetConfig(name: "hide_cm") == 'true';
 """, """  // Without an answer it stays hidden too.
   final hide = await bind.cmGetConfig(name: "hide_cm") != 'false';
