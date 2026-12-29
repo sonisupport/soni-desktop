@@ -11,6 +11,7 @@ are in the folder extra. Each entry: file, old text, new text, how often.
 5. No window opens on the other computer when somebody connects to it.
 6. An access code for the panel, next to the passwords of the computer.
 7. Windows computers update themselves from the panel.
+8. A link for somebody who forgot the password.
 """
 WORDS = "import 'package:flutter_hbb/common/widgets/soni_words.dart';\n"
 LIVE = "import 'package:flutter_hbb/desktop/widgets/soni_live.dart';\n"
@@ -18,6 +19,7 @@ PERMISSIONS = "import 'package:flutter_hbb/desktop/widgets/soni_permissions.dart
 NEW_SHELL = "import 'package:flutter_hbb/common/widgets/soni_new_shell.dart';\n"
 DOT = "import 'package:flutter_hbb/common/widgets/soni_dot.dart';\n"
 ONLY_HERE = "import 'package:flutter_hbb/common/widgets/soni_only_here.dart';\n"
+FORGOT = "import 'package:flutter_hbb/common/widgets/soni_forgot.dart';\n"
 CONSTS = "import 'package:flutter_hbb/consts.dart';\n"
 
 # What a message of the base program says in plain words. The program itself
@@ -75,7 +77,12 @@ PLAIN_WORDS = [
      'sign in to that computer, then open PowerShell again.'),
     ('Terminal service user mismatch detected.',
      'Somebody else is signed in on that computer now. Close this window and open PowerShell again.'),
-    ('Closed manually by web console', 'An administrator ended the connection.'),
+    # The panel does both of these also at the end of somebody's working hours.
+    ('Closed manually by web console',
+     'An administrator ended the connection, or your working hours are over.'),
+    ('This device is set to incoming only. It can be controlled but cannot start sessions.',
+     'This computer may not start connections right now. Your working hours may be over. If not, '
+     'ask an administrator.'),
     ('The main window is not open',
      'That computer only takes connections while its Soni Desktop window is open.'),
     ('Someone turns on privacy mode, exit',
@@ -440,7 +447,7 @@ def changes(name):
 """, 1),
         (signin, '"Unknown Error: $err"', 'plainReason("Unknown Error: $err")', 2),
         (signin, "import 'package:flutter_hbb/common/hbbs/hbbs.dart';\n",
-         "import 'package:flutter_hbb/common/hbbs/hbbs.dart';\n" + WORDS, 1),
+         "import 'package:flutter_hbb/common/hbbs/hbbs.dart';\n" + FORGOT + WORDS, 1),
         (tabs, "import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';\n",
          LIVE + "import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';\n", 1),
         (tabs, """              tail: Offstage(
@@ -1272,4 +1279,22 @@ showCmWindow({bool isStartup = false}) async {
                     return None;
                 }
 """, 1),
+
+        # ------------------------------------------------ 8. a new password
+        (signin, """              ),
+            ])),
+          ],
+        ));
+  }
+}
+
+const kAuthReqTypeOidc""", """              ),
+            ])),
+            const SoniForgotPassword(),
+          ],
+        ));
+  }
+}
+
+const kAuthReqTypeOidc""", 1),
     ]

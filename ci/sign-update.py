@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 SIGNED_FOR = b'soni-desktop update note v1\n'
-VERSION = '1.5.5'
+VERSIONS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'versions.env')
 KEY_FILE = """Soni Desktop: the key that signs new versions of the app. Made {day}.
 
 Every Windows computer with Soni Desktop installs what this key has signed.
@@ -53,6 +53,9 @@ def sign(path, installer, build):
         sys.exit('This is not the key file.')
     if not re.fullmatch(r'20\d{10}', build):
         sys.exit('The build number is a time like 202612281630.')
+    version = re.search(r'^SONI_VERSION=(\d+\.\d+\.\d+)$', open(VERSIONS, encoding='utf-8').read(), re.M)
+    if not version:
+        sys.exit('There is no version number in versions.env.')
     key = Ed25519PrivateKey.from_private_bytes(base64.b64decode(found.group(1)))
     data = open(installer, 'rb').read()
     note = json.dumps({
@@ -60,7 +63,7 @@ def sign(path, installer, build):
         'platform': 'windows',
         'arch': 'x86_64',
         'build': int(build),
-        'version': VERSION,
+        'version': version.group(1),
         'size': len(data),
         'sha256': hashlib.sha256(data).hexdigest(),
     }, separators=(',', ':'))

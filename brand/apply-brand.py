@@ -36,8 +36,8 @@ a live connection light, one list with all permissions, PowerShell buttons and
 typing without doubled letters there, clear messages instead of Windows error
 boxes, a troubleshooter, no window on the other computer when somebody
 connects to it, an access code with which the administrators, and the people
-they allow, can connect, and updates that a Windows computer gets by itself
-from the control panel.
+they allow, can connect, updates that a Windows computer gets by itself from
+the control panel, and a link for somebody who forgot the password.
 
 It is distributed under the GNU Affero General Public License, version 3,
 in the hope that it will be useful, but WITHOUT ANY WARRANTY.
@@ -170,7 +170,14 @@ def specials(cfg):
     toolbar = 'flutter/lib/common/widgets/toolbar.dart'
     installp = 'flutter/lib/desktop/pages/install_page.dart'
     artifact = 'src/updater/artifact.rs'
+    tag, version = env('UPSTREAM_TAG'), env('SONI_VERSION')
     return [
+        # --- our own version number
+        ('Cargo.toml', f'version = "{tag}"', f'version = "{version}"', 1),
+        ('libs/portable/Cargo.toml', f'version = "{tag}"', f'version = "{version}"', 1),
+        ('Cargo.lock', f'version = "{tag}"', f'version = "{version}"', 2),
+        ('flutter/pubspec.yaml', f'version: {tag}+', f'version: {version}+', 1),
+
         # --- what the app calls itself on screen
         (common, '#[inline]\npub fn is_oldname() -> bool {',
          '/// The name that people see. `get_app_name()` is for files, folders and services.\n'

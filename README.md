@@ -6,10 +6,10 @@ It is not sold, and there is no support for people outside Soni Interiors.
 ## What is in here
 
 - `brand/apply-brand.py` turns a clean checkout of the free base program into the Soni Desktop source: name, icons, server settings and links.
-- `brand/changes.py` and `brand/extra/` hold our own changes: the live connection light, one list with all permissions, PowerShell buttons, clear messages, no window on the other computer when somebody connects to it, an access code for the panel, and updates for Windows computers from the panel.
+- `brand/changes.py` and `brand/extra/` hold our own changes: the live connection light, one list with all permissions, PowerShell buttons, clear messages, no window on the other computer when somebody connects to it, an access code for the panel, updates for Windows computers from the panel, and a link for somebody who forgot the password.
 - `troubleshooter/` is the Soni Desktop Troubleshooter for Windows. It finds and repairs problems.
 - `brand/apply-plugins.py` puts the name into two building blocks that a build downloads. It also repairs a fault in the window library: on Windows a closed window could come back empty.
-- `ci/versions.env` holds the exact version of the base program, and its name and download addresses. They are in no other file.
+- `ci/versions.env` holds the exact version of the base program, and its name and download addresses. They are in no other file. It also holds our own version number.
 - `.github/workflows/build.yml` builds the Windows and Mac apps.
 - `ci/linux/` builds the Linux package.
 - `ci/sign-update.py` signs a Windows installer. An installed app takes an update only with this signature, and only when its build number is higher. The build number is the time of the last change in this repository.
