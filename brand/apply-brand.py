@@ -37,7 +37,8 @@ typing without doubled letters there, clear messages instead of Windows error
 boxes, a troubleshooter, no window on the other computer when somebody
 connects to it, an access code with which the administrators, and the people
 they allow, can connect, updates that a Windows computer gets by itself from
-the control panel, and a link for somebody who forgot the password.
+the control panel, a link for somebody who forgot the password, and
+recordings of visits when the control panel asks for them.
 
 It is distributed under the GNU Affero General Public License, version 3,
 in the hope that it will be useful, but WITHOUT ANY WARRANTY.

@@ -6,7 +6,7 @@ It is not sold, and there is no support for people outside Soni Interiors.
 ## What is in here
 
 - `brand/apply-brand.py` turns a clean checkout of the free base program into the Soni Desktop source: name, icons, server settings and links.
-- `brand/changes.py` and `brand/extra/` hold our own changes: the live connection light, one list with all permissions, PowerShell buttons, clear messages, no window on the other computer when somebody connects to it, an access code for the panel, updates for Windows computers from the panel, and a link for somebody who forgot the password.
+- `brand/changes.py` and `brand/extra/` hold our own changes: the live connection light, one list with all permissions, PowerShell buttons, clear messages, no window on the other computer when somebody connects to it, an access code for the panel, updates for Windows computers from the panel, a link for somebody who forgot the password, and recordings of visits when the panel asks for them.
 - `troubleshooter/` is the Soni Desktop Troubleshooter for Windows. It finds and repairs problems.
 - `brand/apply-plugins.py` puts the name into two building blocks that a build downloads. It also repairs a fault in the window library: on Windows a closed window could come back empty.
 - `ci/versions.env` holds the exact version of the base program, and its name and download addresses. They are in no other file. It also holds our own version number.

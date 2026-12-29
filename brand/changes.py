@@ -12,6 +12,7 @@ are in the folder extra. Each entry: file, old text, new text, how often.
 6. An access code for the panel, next to the passwords of the computer.
 7. Windows computers update themselves from the panel.
 8. A link for somebody who forgot the password.
+9. Visits are recorded when the panel says so.
 """
 WORDS = "import 'package:flutter_hbb/common/widgets/soni_words.dart';\n"
 LIVE = "import 'package:flutter_hbb/desktop/widgets/soni_live.dart';\n"
@@ -1297,4 +1298,114 @@ const kAuthReqTypeOidc""", """              ),
 }
 
 const kAuthReqTypeOidc""", 1),
+
+        # ------------------------------------------------ 9. recording of visits
+        # The panel says whose visits to the screen are recorded. This computer films them and
+        # hands the film over in small parts: extra/src/soni_recording.rs, and for the pictures
+        # extra/libs/scrap/src/common/soni_film.rs.
+        ('libs/scrap/src/common/mod.rs', 'pub mod vpxcodec;\n', 'pub mod soni_film;\npub mod vpxcodec;\n', 1),
+        ('src/lib.rs', 'mod soni_access;\n',
+         'mod soni_access;\n'
+         '#[cfg(not(any(target_os = "android", target_os = "ios")))]\nmod soni_recording;\n', 1),
+        # When a visit begins, when it ends, and when the visitor uses the mouse or the keyboard.
+        ('src/server/connection.rs', """        self.post_conn_audit(audit);
+        #[allow(unused_mut)]
+""", """        self.post_conn_audit(audit);
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if conn_type == 0 {
+            crate::soni_recording::begin(self.inner.id(), self.lr.session_id);
+        }
+        #[allow(unused_mut)]
+""", 1),
+        ('src/server/connection.rs', """        } else if self.authorized {
+            if self.port_forward_socket.is_some() {
+                return true;
+            }
+            match msg.union {
+""", """        } else if self.authorized {
+            if self.port_forward_socket.is_some() {
+                return true;
+            }
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            if matches!(
+                msg.union,
+                Some(
+                    message::Union::MouseEvent(_)
+                        | message::Union::PointerDeviceEvent(_)
+                        | message::Union::KeyEvent(_)
+                )
+            ) {
+                crate::soni_recording::input(self.inner.id());
+            }
+            match msg.union {
+""", 1),
+        ('src/server/connection.rs', """        self.closed = true;
+        #[cfg(windows)]
+        self.privacy_preparation.take();
+""", """        self.closed = true;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        crate::soni_recording::end(self.inner.id());
+        #[cfg(windows)]
+        self.privacy_preparation.take();
+""", 1),
+        # The film gets the pictures that are ready for the visitor. A graphics card that packs
+        # them by itself never hands them out, so it does not do that during a recording.
+        ('src/server/video_service.rs', """        let res = match c.frame(spf) {
+""", """        // The picture holds on to the screen, so the screen's place is noted first.
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let origin = c.origin;
+        let res = match c.frame(spf) {
+""", 1),
+        ('src/server/video_service.rs', """                    static_refresh.on_frame(&frame);
+""", """                    static_refresh.on_frame(&frame);
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                    if vs.source.is_monitor() {
+                        crate::soni_recording::picture(
+                            |id| sp.is_subed(id),
+                            display_idx,
+                            origin,
+                            &encoder.yuvfmt(),
+                            &frame,
+                        );
+                    }
+""", 1),
+        ('src/server/video_service.rs', """                if !encoder.latency_free() && yuv.len() > 0 {
+""", """                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                if vs.source.is_monitor() && !yuv.is_empty() {
+                    crate::soni_recording::same_picture(
+                        |id| sp.is_subed(id),
+                        display_idx,
+                        origin,
+                        &encoder.yuvfmt(),
+                        &yuv,
+                    );
+                }
+                if !encoder.latency_free() && yuv.len() > 0 {
+""", 1),
+        ('src/server/video_service.rs', """            VRamEncoder::set_fallback_gdi(sp.name(), true);
+            bail!("SWITCH");
+        }
+""", """            VRamEncoder::set_fallback_gdi(sp.name(), true);
+            bail!("SWITCH");
+        }
+        #[cfg(all(windows, feature = "vram"))]
+        if vs.source.is_monitor() && encoder.input_texture() && crate::soni_recording::is_on() {
+            log::info!("switch due to a recording");
+            bail!("SWITCH");
+        }
+""", 1),
+        ('src/server/video_service.rs',
+         '    if _portable_service || c.is_gdi() || _source == VideoSource::Camera {\n',
+         '    if _portable_service\n'
+         '        || c.is_gdi()\n'
+         '        || _source == VideoSource::Camera\n'
+         '        || crate::soni_recording::is_on()\n'
+         '    {\n', 1),
+        # The film asks this for every picture. Two locks in one line can block each other when
+        # somebody comes or goes in between.
+        ('src/server/service.rs', """        self.0.read().unwrap().subscribes.get(&id).is_some()
+            || self.0.read().unwrap().new_subscribes.get(&id).is_some()
+""", """        let inner = self.0.read().unwrap();
+        inner.subscribes.contains_key(&id) || inner.new_subscribes.contains_key(&id)
+""", 1),
     ]

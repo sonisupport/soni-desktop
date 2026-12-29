@@ -133,7 +133,7 @@ fn look(order: &str) -> ResultType<u64> {
     if let Some(wait) = tried.wait(note.build, order, now()) {
         return Ok(wait);
     }
-    if !has_no_active_conns() {
+    if !is_quiet() {
         return Ok(SOMEBODY_IS_CONNECTED);
     }
     let file = std::env::temp_dir().join(format!("{FILE_START}{}.exe", note.build));
@@ -144,13 +144,18 @@ fn look(order: &str) -> ResultType<u64> {
         &note.sha256,
     )?;
     // Somebody may have come in during the download. The file stays for the next look.
-    if !has_no_active_conns() {
+    if !is_quiet() {
         return Ok(SOMEBODY_IS_CONNECTED);
     }
     log::info!("The new version {} is being installed", note.build);
     tried.next(note.build, order, now()).save()?;
     install(&file, &note);
     Ok(AFTER_A_PROBLEM)
+}
+
+/// Nobody is connected, and the recording of the last visit has reached the panel.
+fn is_quiet() -> bool {
+    has_no_active_conns() && !crate::soni_recording::is_busy()
 }
 
 #[tokio::main(flavor = "current_thread")]
