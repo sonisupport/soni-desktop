@@ -132,3 +132,17 @@ final _stays = RegExp(
 
 /// Whether another try can help after a connection ended for this [reason].
 bool comesBack(String reason) => reason.isNotEmpty && !_stays.hasMatch(reason);
+
+/// The tab of a PowerShell window has the ID and which one it is: "123456789 #2". Its key has
+/// them too: "123456789_2".
+final _oneOfMore = RegExp(r'^(.+)(?: #|_)(\d+)$');
+
+/// What a visit is called. [nameOf] knows the name of a computer by its ID. Without a name
+/// the [label] stays as it is.
+String visitName(String label, String? Function(String id) nameOf) {
+  final name = nameOf(label);
+  if (name != null) return name;
+  final parts = _oneOfMore.firstMatch(label);
+  final its = parts == null ? null : nameOf(parts[1]!);
+  return its == null ? label : '$its #${parts![2]}';
+}
