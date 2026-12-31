@@ -96,6 +96,8 @@ pub fn tell(check_in: &mut Value) {
         check_in["wake"] = state;
     }
     check_in["let"] = crate::soni_help::told();
+    #[cfg(windows)]
+    crate::soni_safemode::visited();
 }
 
 /// Reads the console's answer to a check-in.
