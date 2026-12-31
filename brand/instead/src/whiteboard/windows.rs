@@ -122,7 +122,9 @@ pub(super) fn create_event_loop() -> ResultType<()> {
         .with_always_on_top(true)
         .with_skip_taskbar(true)
         .with_focused(false)
-        .with_decorations(false);
+        .with_decorations(false)
+        // The shadow would leave a line of a title bar at the top of the screen.
+        .with_undecorated_shadow(false);
 
     let mut area = screens();
     if let Some((left, top, ..)) = area {
