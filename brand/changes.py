@@ -1600,6 +1600,10 @@ pub(crate) mod service;
             title: "Not printed".to_owned(),
             text: why.to_owned(),
 """, 1),
+        # The base program's own printer service is not started any more, but it
+        # is still compiled on Windows.
+        ('src/server/printer_service.rs', 'crate::server::on_printer_data(bytes);',
+         'crate::server::on_printer_data(None, bytes);', 1),
         (conn, """pub fn on_printer_data(data: Vec<u8>) {
     crate::server::AUTHED_CONNS
         .lock()
