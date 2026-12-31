@@ -37,9 +37,12 @@ const PATIENCE: i64 = 15 * 60;
 /// So long the console may take for an answer.
 const WAIT: u64 = 10_000;
 
-const HOUR_OVER: &str = "The hour is over. Somebody at the computer can let you in again.";
-const ENDED_HERE: &str = "The visit was ended at the computer.";
-const ENDED_THERE: &str = "The visit was ended in the console.";
+// The app and the browser version of the coworker come back by themselves after an end, except
+// when the reason says "manually" or "not allowed" (`check_if_retry` in client.rs).
+const HOUR_OVER: &str =
+    "The hour is over. Staying longer is not allowed. Somebody at the computer can let you in again.";
+const ENDED_HERE: &str = "The visit was ended manually at the computer.";
+const ENDED_THERE: &str = "The visit was ended manually in the console.";
 const NO_CONSOLE: &str =
     "The console cannot be reached right now. Please check the internet connection of this computer and try it again.";
 const BUSY: &str =
@@ -531,6 +534,18 @@ mod tests {
         door.closed(99, now + S(5));
         assert!(door.pass(now + S(500)).is_empty() && door.guest.is_some());
         assert!(comes(&mut door, 1, now + S(501)));
+    }
+
+    #[test]
+    fn soni_help_an_end_stays_an_end() {
+        for why in [HOUR_OVER, ENDED_HERE, ENDED_THERE] {
+            for relay in [false, true] {
+                assert!(
+                    !crate::client::check_if_retry("error", "Connection Error", why, relay),
+                    "{why}"
+                );
+            }
+        }
     }
 
     #[test]

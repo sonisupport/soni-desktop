@@ -202,11 +202,16 @@ class _SoniHelpState extends State<SoniHelp> {
   void _open(String title, Widget Function(VoidCallback close) content) {
     final open = widget.open;
     if (open != null) return open(title, content);
-    gFFI.dialogManager.show((setState, close, context) => CustomAlertDialog(
-          title: Text(title),
-          content: content(close),
-          onCancel: close,
-        ));
+    // The small menu next to the clock may be pressed twice.
+    final tag = 'soni-$title';
+    if (gFFI.dialogManager.existing(tag)) return;
+    gFFI.dialogManager.show(
+        (setState, close, context) => CustomAlertDialog(
+              title: Text(title),
+              content: content(close),
+              onCancel: close,
+            ),
+        tag: tag);
   }
 
   void _ask() => _open(

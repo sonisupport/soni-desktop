@@ -183,6 +183,11 @@ void main() {
       'Someone turns on privacy mode, exit',
       'WebRTC handshake id mismatch (possible MITM)',
       'Too many wrong attempts',
+      // The end of a visit that somebody at the computer had agreed to.
+      'The hour is over. Staying longer is not allowed. Somebody at the '
+          'computer can let you in again.',
+      'The visit was ended manually at the computer.',
+      'The visit was ended manually in the console.',
     ]) {
       expect(comesBack(reason), isFalse, reason: reason);
     }
