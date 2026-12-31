@@ -32,7 +32,9 @@ use windows::{
         Foundation::{HANDLE, HWND, RECT},
         UI::WindowsAndMessaging::{
             GetWindowLongPtrW, GetWindowRect, SetPropW, SetWindowLongPtrW, SetWindowPos,
-            GWL_EXSTYLE, HWND_TOPMOST, SWP_NOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+            SWP_NOSIZE, SWP_NOZORDER, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
         },
     },
 };
@@ -81,13 +83,23 @@ fn place(window: HWND, (left, top, width, height): Area) {
     }
 }
 
-/// Nobody can switch to this window, and Windows does not take it for a program that fills the
+/// Nobody can switch to this window, it has no frame and no button to close it (Windows draws
+/// them even on a see-through window), and Windows does not take it for a program that fills the
 /// screen (it would hide the taskbar and hold back messages).
 fn hold_back(window: HWND) {
+    let frame = WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+    let quiet = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
     unsafe {
-        let style = GetWindowLongPtrW(window, GWL_EXSTYLE);
-        let more = (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize;
-        SetWindowLongPtrW(window, GWL_EXSTYLE, style | more);
+        let style = GetWindowLongPtrW(window, GWL_STYLE) as u32;
+        let bare = style & !frame.0 | WS_POPUP.0;
+        SetWindowLongPtrW(window, GWL_STYLE, bare as isize);
+        let style = GetWindowLongPtrW(window, GWL_EXSTYLE) as u32;
+        let aside = style & !WS_EX_APPWINDOW.0 | quiet.0;
+        SetWindowLongPtrW(window, GWL_EXSTYLE, aside as isize);
+        let same = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+        if let Err(e) = SetWindowPos(window, None, 0, 0, 0, 0, same | SWP_FRAMECHANGED) {
+            log::error!("Failed to take the frame off the whiteboard: {}", e);
+        }
         if let Err(e) = SetPropW(window, w!("NonRudeHWND"), Some(HANDLE(1 as _))) {
             log::error!("Failed to mark the whiteboard: {}", e);
         }
