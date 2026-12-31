@@ -22,6 +22,8 @@ NEW_SHELL = "import 'package:flutter_hbb/common/widgets/soni_new_shell.dart';\n"
 DOT = "import 'package:flutter_hbb/common/widgets/soni_dot.dart';\n"
 ONLY_HERE = "import 'package:flutter_hbb/common/widgets/soni_only_here.dart';\n"
 FORGOT = "import 'package:flutter_hbb/common/widgets/soni_forgot.dart';\n"
+HELP = "import 'package:flutter_hbb/desktop/widgets/soni_help.dart';\n"
+HELP_LINK = "import 'package:flutter_hbb/common/widgets/soni_help_link.dart';\n"
 PRINTING_NEXT_TO_YOU = "import 'package:flutter_hbb/desktop/widgets/soni_printing.dart';\n"
 CONSTS = "import 'package:flutter_hbb/consts.dart';\n"
 
@@ -1903,4 +1905,122 @@ fn can_print(lr: &LoginRequest) -> bool {
                         crate::soni_console::hear(&mut rsp);
                         if let Some(visits) = rsp.remove("print") {
 """, 1),
+
+        # ---------------------------------------------------------------
+        # 12. "Ask for help" and "Let a coworker in". The person at the computer asks in the
+        # window of the app or in the small menu next to the clock; the console has the lists.
+        # A coworker who was let in opens this computer once, for an hour at most:
+        # extra/src/soni_help.rs.
+        # ---------------------------------------------------------------
+        ('src/lib.rs', '#[cfg(not(any(target_os = "android", target_os = "ios")))]\nmod soni_health;\n',
+         '#[cfg(not(any(target_os = "android", target_os = "ios")))]\nmod soni_health;\n'
+         '#[cfg(not(any(target_os = "android", target_os = "ios")))]\nmod soni_help;\n', 1),
+        (conn, """            // "Trust this device" belongs to a password that somebody has set here.
+            self.lr.trusted_device_v2_supported = false;
+            self.lr.hwid.clear();
+            return true;
+        }
+        false
+""", """            // "Trust this device" belongs to a password that somebody has set here.
+            self.lr.trusted_device_v2_supported = false;
+            self.lr.hwid.clear();
+            return true;
+        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if crate::soni_help::opens(|word| self.validate_password_plain(word), self.inner.id()) {
+            self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::PermanentPassword);
+            self.lr.trusted_device_v2_supported = false;
+            self.lr.hwid.clear();
+            return true;
+        }
+        false
+""", 1),
+        (conn, """                        manual_disconnect = true;
+                        conn.send_close_reason_no_retry("Closed manually by web console").await;
+""", """                        manual_disconnect = true;
+                        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                        let why = crate::soni_help::why(id);
+                        #[cfg(any(target_os = "android", target_os = "ios"))]
+                        let why: Option<&str> = None;
+                        conn.send_close_reason_no_retry(why.unwrap_or("Closed manually by web console")).await;
+""", 1),
+        (conn, """            active_conns_lock.retain(|&c| c != self.0);
+        }
+""", """            active_conns_lock.retain(|&c| c != self.0);
+            drop(active_conns_lock);
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            crate::soni_help::closed(self.0);
+        }
+""", 1),
+        (sync, """pub fn signal_receiver() -> broadcast::Receiver<Vec<i32>> {
+    SENDER.lock().unwrap().subscribe()
+}
+""", """pub fn signal_receiver() -> broadcast::Receiver<Vec<i32>> {
+    SENDER.lock().unwrap().subscribe()
+}
+
+/// Closes these connections, the same way as the console does it.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn close(conns: Vec<i32>) {
+    SENDER.lock().unwrap().send(conns).ok();
+}
+""", 1),
+        ('src/ipc.rs', """    ControlPermissionsRemoteModify(Option<bool>),
+""", """    ControlPermissionsRemoteModify(Option<bool>),
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    SoniHelp(String),
+""", 1),
+        ('src/ipc.rs', """        Data::ControlPermissionsRemoteModify(_) => {
+            use hbb_common::rendezvous_proto::control_permissions::Permission;
+""", """        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        Data::SoniHelp(wish) => {
+            let answer = crate::soni_help::follow(&wish).await;
+            allow_err!(stream.send(&Data::SoniHelp(answer)).await);
+        }
+        Data::ControlPermissionsRemoteModify(_) => {
+            use hbb_common::rendezvous_proto::control_permissions::Permission;
+""", 1),
+        ('src/flutter_ffi.rs', """pub fn main_get_common(key: String) -> String {
+""", """pub fn main_get_common(key: String) -> String {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if let Some(wish) = key.strip_prefix("soni-help ") {
+        return crate::soni_help::from_window(wish);
+    }
+""", 1),
+        ('src/tray.rs', """    let open_i = MenuItem::new(translate("Open".to_owned()), true, None);
+    if let Some(quit_i) = &quit_i {
+        tray_menu.append_items(&[&open_i, quit_i]).ok();
+    } else {
+        tray_menu.append_items(&[&open_i]).ok();
+    }
+""", """    let open_i = MenuItem::new(translate("Open".to_owned()), true, None);
+    let help_i = MenuItem::new("Ask for help".to_owned(), true, None);
+    if let Some(quit_i) = &quit_i {
+        tray_menu.append_items(&[&open_i, &help_i, quit_i]).ok();
+    } else {
+        tray_menu.append_items(&[&open_i, &help_i]).ok();
+    }
+""", 1),
+        ('src/tray.rs', """            if let Some(quit_i) = &quit_i {
+                if event.id == quit_i.id() {
+""", """            if event.id == help_i.id() {
+                crate::soni_help::open_window();
+            } else if let Some(quit_i) = &quit_i {
+                if event.id == quit_i.id() {
+""", 1),
+        (home, PERMISSIONS, HELP + PERMISSIONS, 1),
+        (home, '''      if (!isOutgoingOnly) buildPasswordBoard(context),
+''', '''      if (!isOutgoingOnly) buildPasswordBoard(context),
+      if (!isOutgoingOnly) const SoniHelp(),
+''', 1),
+        ('flutter/lib/common.dart', WORDS, HELP_LINK + WORDS, 1),
+        # The window comes to the front, and its left side opens the question.
+        ('flutter/lib/common.dart', '''bool handleUriLink({List<String>? cmdArgs, Uri? uri, String? uriString}) {
+''', '''bool handleUriLink({List<String>? cmdArgs, Uri? uri, String? uriString}) {
+  if (isDesktop &&
+      soniTakesHelpLink(args: cmdArgs, uri: uri, text: uriString)) {
+    windowOnTop(null);
+    return false;
+  }
+''', 1),
     ]
