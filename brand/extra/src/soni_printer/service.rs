@@ -50,6 +50,7 @@ fn run(service: EmptyExtraFieldService) -> ResultType<()> {
                     log::info!("The printer is gone.");
                 }
                 (Some(user), None) if refused.map_or(true, |at| at.elapsed() > PAUSE) => {
+                    port::settle_default(session);
                     match Printer::add(user) {
                         Ok(ready) => {
                             log::info!("The printer is ready.");

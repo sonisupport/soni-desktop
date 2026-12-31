@@ -36,16 +36,18 @@ use windows::{
             CloseHandle, LocalFree, ERROR_UNKNOWN_PRINTER_DRIVER, HANDLE, HLOCAL, LPARAM, WPARAM,
         },
         Graphics::Printing::{
-            AddPrinterW, ClosePrinter, DeletePrinter, EnumPortsW, EnumPrintersW, OpenPrinterW,
-            SetPrinterW, XcvDataW, PORT_INFO_1W, PRINTER_ACCESS_RIGHTS, PRINTER_ALL_ACCESS,
-            PRINTER_ATTRIBUTE_LOCAL, PRINTER_CONTROL_PURGE, PRINTER_DEFAULTSW, PRINTER_ENUM_LOCAL,
-            PRINTER_HANDLE, PRINTER_INFO_2W, SERVER_ACCESS_ADMINISTER,
+            AddPrinterW, ClosePrinter, DeletePrinter, EnumPortsW, EnumPrintersW,
+            GetDefaultPrinterW, OpenPrinterW, SetPrinterW, XcvDataW, PORT_INFO_1W,
+            PRINTER_ACCESS_RIGHTS, PRINTER_ALL_ACCESS, PRINTER_ATTRIBUTE_LOCAL,
+            PRINTER_CONTROL_PURGE, PRINTER_DEFAULTSW, PRINTER_ENUM_LOCAL, PRINTER_HANDLE,
+            PRINTER_INFO_2W, SERVER_ACCESS_ADMINISTER,
         },
         Security::{
             Authorization::{
                 ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
             },
-            GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_USER,
+            GetTokenInformation, ImpersonateLoggedOnUser, RevertToSelf, TokenUser,
+            PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_USER,
         },
         System::RemoteDesktop::WTSQueryUserToken,
         UI::WindowsAndMessaging::{
@@ -589,6 +591,29 @@ fn choice_of(user: &str, rights: u32) -> io::Result<RegKey> {
         format!(r"{user}\Software\Microsoft\Windows NT\CurrentVersion\Windows"),
         rights,
     )
+}
+
+/// As long as no program has ever asked for the default printer of a person, there is none, and
+/// Windows would take ours as soon as it is added. So it is asked here, in the name of this person:
+/// then it chooses one of the others and writes it down.
+pub fn settle_default(session: u32) {
+    // In a thread of its own. So nothing else can ever run in the name of this person.
+    let asked = thread::spawn(move || unsafe {
+        let mut token = HANDLE::default();
+        WTSQueryUserToken(session, &mut token)?;
+        let asked = ImpersonateLoggedOnUser(token).map(|_| {
+            let mut name = vec![0u16; 1024];
+            let mut size = name.len() as u32;
+            // No printer at all is no mistake.
+            let _ = GetDefaultPrinterW(Some(PWSTR(name.as_mut_ptr())), &mut size);
+            RevertToSelf().ok();
+        });
+        CloseHandle(token).ok();
+        asked
+    });
+    if let Ok(Err(e)) = asked.join() {
+        log::warn!("Windows could not be asked for the default printer: {e}");
+    }
 }
 
 /// As Windows writes it down: name, "winspool" and port, with commas in between.
