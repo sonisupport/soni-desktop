@@ -1605,6 +1605,10 @@ pub(crate) mod service;
         notifyListeners();
       } else if (name == 'sync_peer_info') {
 """, 1),
+        # Nobody is signed in there: the question names only the computer, without an "@" in front.
+        ('flutter/lib/common/widgets/dialog.dart',
+         """\\n${pi.username}@${pi.hostname}($id) ?""",
+         """\\n${pi.username.isEmpty ? '' : '${pi.username}@'}${pi.hostname}($id) ?""", 1),
         # The panel says at every check-in which visits may print.
         (sync, """                        #[cfg(target_os = "windows")]
                         if let Some(order) = rsp.remove("update") {
