@@ -1576,15 +1576,15 @@ pub(crate) mod service;
 """, 1),
         ('src/flutter.rs', """    fn switch_back(&self, peer_id: &str) {
 """, """    fn set_person(&self, name: &str) {
-        self.push_event("soni_person", &[("name", name)], &[]);
+        self.push_event("soni_person", &[("person", name)], &[]);
     }
 
     fn switch_back(&self, peer_id: &str) {
 """, 1),
         ('flutter/lib/models/model.dart', """      } else if (name == 'sync_peer_info') {
 """, """      } else if (name == 'soni_person') {
-        _pi.username = evt['name'];
-        cachedPeerData.peerInfo['username'] = evt['name'];
+        _pi.username = evt['person'];
+        cachedPeerData.peerInfo['username'] = evt['person'];
         notifyListeners();
       } else if (name == 'sync_peer_info') {
 """, 1),
