@@ -13,6 +13,7 @@ are in the folder extra. Each entry: file, old text, new text, how often.
 7. Windows computers update themselves from the panel.
 8. A link for somebody who forgot the password.
 9. Visits are recorded when the panel says so.
+10. What is printed on the other computer comes out of a printer next to you.
 """
 WORDS = "import 'package:flutter_hbb/common/widgets/soni_words.dart';\n"
 LIVE = "import 'package:flutter_hbb/desktop/widgets/soni_live.dart';\n"
@@ -21,7 +22,18 @@ NEW_SHELL = "import 'package:flutter_hbb/common/widgets/soni_new_shell.dart';\n"
 DOT = "import 'package:flutter_hbb/common/widgets/soni_dot.dart';\n"
 ONLY_HERE = "import 'package:flutter_hbb/common/widgets/soni_only_here.dart';\n"
 FORGOT = "import 'package:flutter_hbb/common/widgets/soni_forgot.dart';\n"
+PRINTING_NEXT_TO_YOU = "import 'package:flutter_hbb/desktop/widgets/soni_printing.dart';\n"
 CONSTS = "import 'package:flutter_hbb/consts.dart';\n"
+
+# The parts of Windows that the two printing modules use.
+WINDOWS_PARTS = (
+    'Data_Pdf', 'Foundation', 'Storage_Streams', 'Win32_Graphics_Direct2D_Common',
+    'Win32_Graphics_Direct3D', 'Win32_Graphics_Direct3D11', 'Win32_Graphics_Dxgi_Common',
+    'Win32_Graphics_Gdi', 'Win32_Graphics_Imaging', 'Win32_Graphics_Printing',
+    'Win32_Graphics_Printing_PrintTicket', 'Win32_Storage_Xps', 'Win32_Storage_Xps_Printing',
+    'Win32_System_Com_StructuredStorage', 'Win32_System_Ole', 'Win32_System_RemoteDesktop',
+    'Win32_System_Variant', 'Win32_System_WinRT_Pdf',
+)
 
 # What a message of the base program says in plain words. The program itself
 # keeps using the old text, only the person sees the new one.
@@ -158,6 +170,9 @@ def changes(name):
     settings = 'flutter/lib/desktop/pages/desktop_setting_page.dart'
     start = 'flutter/lib/main.dart'
     server = 'flutter/lib/models/server_model.dart'
+    conn = 'src/server/connection.rs'
+    sync = 'src/hbbs_http/sync.rs'
+    io = 'src/client/io_loop.rs'
     helper = f'{name} Troubleshooter'
     return [
         # ------------------------------------------------ 1. live light
@@ -1408,4 +1423,384 @@ const kAuthReqTypeOidc""", 1),
 """, """        let inner = self.0.read().unwrap();
         inner.subscribes.contains_key(&id) || inner.new_subscribes.contains_key(&id)
 """, 1),
+        # ------------------------------------------------ 10. printing next to you
+        # While somebody is connected who may print, the computer that is being helped has the
+        # "Soni Desktop Printer": extra/src/soni_printer.rs. What is printed on it goes through
+        # the visit to the app of the visitor, which prints it: extra/src/soni_pdf_print.rs.
+        # The driver of the base program is not used and never installed.
+        ('Cargo.toml', '    "Win32_UI_Shell",\n    "Win32_UI_WindowsAndMessaging",\n] }\nwinreg = "0.11"\n',
+         ''.join(f'    "{part}",\n' for part in WINDOWS_PARTS)
+         + '    "Win32_UI_Shell",\n    "Win32_UI_WindowsAndMessaging",\n] }\n'
+         'windows-core = "0.61"\nwinreg = "0.11"\n', 1),
+        ('Cargo.lock', ' "windows 0.61.1",\n "windows-service",\n',
+         ' "windows 0.61.1",\n "windows-core 0.61.0",\n "windows-service",\n', 1),
+        ('src/lib.rs', 'mod soni_access;\n',
+         'mod soni_access;\n'
+         '#[cfg(all(windows, feature = "flutter"))]\nmod soni_pdf_print;\n'
+         'mod soni_printer;\n', 1),
+        ('src/server.rs', """        match printer_service::init(&crate::get_app_name()) {
+            Ok(()) => {
+                log::info!("printer service initialized");
+                server.add_service(Box::new(printer_service::new(
+                    printer_service::NAME.to_owned(),
+                )));
+            }
+            Err(e) => {
+                log::error!("printer service init failed: {}", e);
+            }
+        }
+""", """        server.add_service(Box::new(crate::soni_printer::new(
+            printer_service::NAME.to_owned(),
+        )));
+""", 1),
+        ('src/server.rs', """pub mod portable_service;
+mod service;
+""", """pub mod portable_service;
+pub(crate) mod service;
+""", 1),
+        ('src/common.rs', """pub fn is_support_remote_print(ver: &str) -> bool {
+    hbb_common::get_version_number(ver) >= hbb_common::get_version_number("1.3.9")
+""", """pub fn is_support_remote_print(ver: &str) -> bool {
+    hbb_common::get_version_number(ver)
+        >= hbb_common::get_version_number(crate::soni_printer::SINCE)
+""", 1),
+        # "Switch user" and "Sign out" in the menu of a visit. An order of our own has a number
+        # that the base program does not use.
+        ('src/lib.rs', 'mod soni_printer;\n', 'mod soni_orders;\nmod soni_printer;\n', 1),
+        ('libs/base/protos/message.proto', """    uint64 request_cursor_data = 39;
+""", """    uint64 request_cursor_data = 39;
+    string soni_order = 100;
+""", 1),
+        (conn, """                    #[cfg(windows)]
+                    Some(misc::Union::ElevationRequest(r)) => match r.union {
+""", """                    #[cfg(windows)]
+                    Some(misc::Union::SoniOrder(order)) => {
+                        if self.is_authed_remote_conn() && self.peer_keyboard_enabled() {
+                            if let Err(e) = crate::soni_orders::follow(&order) {
+                                log::error!("{order}: {e}");
+                            }
+                        }
+                    }
+                    #[cfg(windows)]
+                    Some(misc::Union::ElevationRequest(r)) => match r.union {
+""", 1),
+        ('src/ui_session_interface.rs', """    pub fn restart_remote_device(&self) {
+""", """    /// The visit breaks off for a moment and comes back, like after a restart.
+    pub fn soni_order(&self, order: String) {
+        self.lc.write().unwrap().mark_restarting_remote_device();
+        let mut misc = Misc::new();
+        misc.set_soni_order(order);
+        let mut msg_out = Message::new();
+        msg_out.set_misc(misc);
+        self.send(Data::Message(msg_out));
+    }
+
+    pub fn restart_remote_device(&self) {
+""", 1),
+        ('src/flutter_ffi.rs', """            s.continue_insecure_connection(value == "Y");
+            return;
+        }
+""", """            s.continue_insecure_connection(value == "Y");
+            return;
+        }
+        if key == "soni-order" {
+            s.soni_order(value);
+            return;
+        }
+""", 1),
+        (toolbar, "import 'package:flutter_hbb/common/widgets/login.dart';\n",
+         "import 'package:flutter_hbb/common/widgets/login.dart';\n"
+         "import 'package:flutter_hbb/common/widgets/soni_sign_out.dart';\n", 1),
+        (toolbar, """          actionId: kShortcutActionInsertLock),
+    );
+  }
+""", """          actionId: kShortcutActionInsertLock),
+    );
+  }
+  if (isDefaultConn && canSignOut(ffiModel)) {
+    v.add(TTextMenu(
+        child: const Text('Switch user'),
+        onPressed: () => switchUser(sessionId)));
+    v.add(TTextMenu(
+        child: const Text('Sign out'),
+        onPressed: () => askForSignOut(pi, sessionId, ffi.dialogManager)));
+  }
+""", 1),
+        # The panel says at every check-in which visits may print.
+        (sync, """                        #[cfg(target_os = "windows")]
+                        if let Some(order) = rsp.remove("update") {
+""", """                        if let Some(visits) = rsp.remove("print") {
+                            crate::soni_printer::allow(
+                                serde_json::from_value(visits).unwrap_or_default(),
+                            );
+                        }
+                        #[cfg(target_os = "windows")]
+                        if let Some(order) = rsp.remove("update") {
+""", 1),
+        # The document goes to the visitor who is working here.
+        (conn, """                crate::soni_recording::input(self.inner.id());
+            }
+""", """                crate::soni_recording::input(self.inner.id());
+            }
+            let works = match &msg.union {
+                Some(message::Union::MouseEvent(me)) => {
+                    me.mask & crate::input::MOUSE_TYPE_MASK == crate::input::MOUSE_TYPE_DOWN
+                }
+                Some(message::Union::KeyEvent(_)) => true,
+                _ => false,
+            };
+            if works && self.is_authed_remote_conn() && self.peer_keyboard_enabled() {
+                crate::soni_printer::worked(self.inner.id());
+            }
+""", 1),
+        (conn, """        crate::soni_recording::end(self.inner.id());
+""", """        crate::soni_recording::end(self.inner.id());
+        crate::soni_printer::ended(self.inner.id());
+""", 1),
+        (conn, """                            if Self::permission(keys::OPTION_ENABLE_REMOTE_PRINTER, &conn.control_permissions) {
+                                conn.send_printer_request(data).await;
+                            } else {
+                                conn.send_remote_printing_disallowed().await;
+                            }
+""", """                            if !Self::permission(keys::OPTION_ENABLE_REMOTE_PRINTER, &conn.control_permissions)
+                                || !crate::soni_printer::may(conn.inner.id())
+                            {
+                                conn.send_not_printed(crate::soni_printer::SWITCHED_OFF).await;
+                            } else if !can_print(&conn.lr) {
+                                conn.send_not_printed(crate::soni_printer::WRONG_APP).await;
+                            } else if data.is_empty() {
+                                conn.send_not_printed(crate::soni_printer::TOO_LARGE).await;
+                            } else {
+                                conn.send_printer_request(data).await;
+                            }
+""", 1),
+        (conn, """                                            // Ignore this message if the printer data is not found
+                                            return true;
+""", """                                            #[cfg(all(target_os = "windows", feature = "flutter"))]
+                                            self.send_not_printed(crate::soni_printer::TOO_LATE).await;
+                                            return true;
+""", 1),
+        (conn, """        let path = format!("OldName://FsJob//Printer/{}", get_time());
+""", """        let pages = crate::soni_printer::pages(&data);
+        let path = format!("OldName://FsJob//Printer/{}/{pages}", get_time());
+""", 1),
+        (conn, """            .retain(|(t, _, _)| t.elapsed().as_secs() < 60);
+        self.printer_data.push(""", """            .retain(|(t, _, _)| t.elapsed() < crate::soni_printer::KEPT);
+        self.printer_data.push(""", 1),
+        (conn, """    async fn send_remote_printing_disallowed(&mut self) {
+        let mut msg_out = Message::new();
+        let res = MessageBox {
+            msgtype: "custom-nook-nocancel-hasclose".to_owned(),
+            title: "remote-printing-disallowed-tile-tip".to_owned(),
+            text: "remote-printing-disallowed-text-tip".to_owned(),
+""", """    async fn send_not_printed(&mut self, why: &str) {
+        let mut msg_out = Message::new();
+        let res = MessageBox {
+            msgtype: "custom-nook-nocancel-hasclose".to_owned(),
+            title: "Not printed".to_owned(),
+            text: why.to_owned(),
+""", 1),
+        (conn, """pub fn on_printer_data(data: Vec<u8>) {
+    crate::server::AUTHED_CONNS
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|c| c.printer)
+        .next()
+        .map(|c| {
+            c.sender.send(Data::PrinterData(data)).ok();
+        });
+}
+""", """pub fn on_printer_data(at_work: Option<i32>, data: Vec<u8>) {
+    let list = crate::server::AUTHED_CONNS.lock().unwrap();
+    let visits: Vec<i32> = list
+        .iter()
+        .filter(|c| c.conn_type == AuthConnType::Remote)
+        .map(|c| c.conn_id)
+        .collect();
+    match crate::soni_printer::receiver(&visits, at_work)
+        .and_then(|visit| list.iter().find(|c| c.conn_id == visit))
+    {
+        Some(c) => {
+            c.sender.send(Data::PrinterData(data)).ok();
+        }
+        None => log::info!("The visit is over, the document is dropped."),
+    }
+}
+
+/// Somebody works here from a computer that can print, and the panel lets them.
+#[cfg(all(target_os = "windows", feature = "flutter"))]
+pub fn somebody_can_print() -> bool {
+    crate::server::AUTHED_CONNS
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|c| c.printer && crate::soni_printer::may(c.conn_id))
+}
+
+fn can_print(lr: &LoginRequest) -> bool {
+    crate::is_support_remote_print(&lr.version)
+        && lr.my_platform == hbb_common::whoami::Platform::Windows.to_string()
+}
+""", 1),
+        (conn, """            let printer = conn_type == crate::server::AuthConnType::Remote
+                && crate::is_support_remote_print(&lr.version)
+                && lr.my_platform == hbb_common::whoami::Platform::Windows.to_string();
+""", """            let printer = conn_type == crate::server::AuthConnType::Remote && can_print(&lr);
+""", 1),
+        # The list in the panel says how many pages, never the name of the document.
+        (conn, """                        "Remote print".to_owned()
+""", """                        crate::soni_printer::NAME.to_owned()
+""", 1),
+        (conn, """        let audit_path = if job_type == fs::JobType::Printer {
+            "Remote print".to_owned()
+        } else {
+            path
+        };
+        self.post_file_audit(
+            FileAuditType::RemoteSend,
+            &audit_path,
+            Self::get_files_for_audit(job_type, files),
+            json!({}),
+        );
+""", """        let (audit_path, info) = if job_type == fs::JobType::Printer {
+            (
+                crate::soni_printer::NAME.to_owned(),
+                json!({ "pages": crate::soni_printer::pages_in(&path) }),
+            )
+        } else {
+            (path, json!({}))
+        };
+        self.post_file_audit(
+            FileAuditType::RemoteSend,
+            &audit_path,
+            Self::get_files_for_audit(job_type, files),
+            info,
+        );
+""", 1),
+        # The visitor's side: the document comes into the memory of the app and goes from there
+        # to the printer. Windows says when it has taken the whole document.
+        (io, """                                        #[cfg(target_os = "windows")]
+                                        if let Some(data) = printer_data {
+""", """                                        #[cfg(all(target_os = "windows", feature = "flutter"))]
+                                        if let Some(data) = printer_data {
+""", 1),
+        (io, """                                                .remove(&d.id);
+                                            // Spawn a new thread to handle the print job.
+                                            // Or print job will block the ui thread.
+                                            std::thread::spawn(move || {
+                                                if let Err(e) =
+                                                    crate::platform::send_raw_data_to_printer(
+                                                        printer_name,
+                                                        data,
+                                                    )
+                                                {
+                                                    log::error!("Print job error: {}", e);
+                                                }
+                                            });
+""", """                                                .remove(&d.id)
+                                                .unwrap_or_default();
+                                            let handler = self.handler.clone();
+                                            // Spawn a new thread to handle the print job.
+                                            // Or print job will block the ui thread.
+                                            std::thread::spawn(move || {
+                                                let from =
+                                                    handler.lc.read().unwrap().info.hostname.clone();
+                                                match crate::soni_pdf_print::bring_out(
+                                                    &printer_name,
+                                                    &from,
+                                                    &data,
+                                                ) {
+                                                    Ok(said) => {
+                                                        handler.msgbox("soni-toast", "", &said, "")
+                                                    }
+                                                    Err(said) => handler.msgbox(
+                                                        "custom-nook-nocancel-hasclose",
+                                                        "Not printed",
+                                                        &said,
+                                                        "",
+                                                    ),
+                                                }
+                                            });
+""", 1),
+        # Without a question only on the printer that was chosen for it, while it is there.
+        (io, """                        #[cfg(target_os = "windows")]
+                        Ok(file_transfer_send_request::FileType::Printer) => {
+                            #[cfg(feature = "flutter")]
+                            let action =
+                                LocalConfig::get_option(keys::OPTION_PRINTER_INCOMING_JOB_ACTION);
+                            #[cfg(not(feature = "flutter"))]
+                            let action = "";
+                            if action == "dismiss" {
+                                // Just ignore the incoming print job.
+                            } else {
+                                let id = fs::get_next_job_id();
+                                #[cfg(feature = "flutter")]
+                                let allow_auto_print = LocalConfig::get_bool_option(
+                                    keys::OPTION_PRINTER_ALLOW_AUTO_PRINT,
+                                );
+                                #[cfg(not(feature = "flutter"))]
+                                let allow_auto_print = false;
+                                if allow_auto_print {
+                                    let printer_name = if action == "" {
+                                        "".to_string()
+                                    } else {
+                                        LocalConfig::get_option(keys::OPTION_PRINTER_SELECTED_NAME)
+                                    };
+                                    self.handler.printer_response(id, _s.path, printer_name);
+                                } else {
+                                    self.handler.printer_request(id, _s.path);
+                                }
+                            }
+                        }
+""", """                        #[cfg(all(target_os = "windows", feature = "flutter"))]
+                        Ok(file_transfer_send_request::FileType::Printer) => {
+                            let id = fs::get_next_job_id();
+                            let chosen =
+                                LocalConfig::get_option(keys::OPTION_PRINTER_SELECTED_NAME);
+                            if LocalConfig::get_bool_option(keys::OPTION_PRINTER_ALLOW_AUTO_PRINT)
+                                && crate::soni_pdf_print::is_there(&chosen)
+                            {
+                                self.handler.printer_response(id, _s.path, chosen);
+                            } else {
+                                self.handler.printer_request(id, _s.path);
+                            }
+                        }
+""", 1),
+        ('src/flutter.rs', """        if msgtype == "custom-error-trusted-device" {
+""", """        if msgtype == "soni-toast" {
+            self.push_event(
+                "toast",
+                &[
+                    ("type", json!("info")),
+                    ("text", json!(text)),
+                    ("dur_msec", json!(5_000)),
+                ],
+                &[],
+            );
+            return;
+        }
+        if msgtype == "custom-error-trusted-device" {
+""", 1),
+        ('src/flutter_ffi.rs', """pub fn main_get_common(key: String) -> String {
+""", """pub fn main_get_common(key: String) -> String {
+    if key == "soni-printers" {
+        #[cfg(target_os = "windows")]
+        let printers = crate::soni_pdf_print::printers();
+        #[cfg(not(target_os = "windows"))]
+        let printers: Vec<String> = Vec::new();
+        return serde_json::to_string(&printers).unwrap_or_default();
+    }
+""", 1),
+        (model, CONSTS, PRINTING_NEXT_TO_YOU + CONSTS, 1),
+        (model, "        _handlePrinterRequest(evt, sessionId, peerId);\n",
+         "        askForPrinter(parent.target!.dialogManager, evt, sessionId, peerId,\n"
+         "            _pi.hostname);\n", 1),
+        (settings, CONSTS, CONSTS + PRINTING_NEXT_TO_YOU, 1),
+        (settings, "        _Card(title: 'Language', children: [language()]),\n",
+         "        _Card(title: 'Language', children: [language()]),\n"
+         "        if (isWindows)\n"
+         "          _Card(title: 'Printing', children: [\n"
+         "            const PrintSetting().marginOnly(left: _kContentHMargin),\n"
+         "          ]),\n", 1),
     ]

@@ -1,0 +1,30 @@
+//! What a visitor can ask of a Windows computer beyond mouse and keyboard: signing out the
+//! person who is signed in, or going to the sign-in screen while their programs stay open.
+//!
+//! The visit breaks off for a moment, because this program goes with the session. It comes back
+//! at the sign-in screen, and the visitor's app connects again by itself.
+
+#[cfg(windows)]
+use hbb_common::{bail, log, ResultType};
+
+#[cfg(windows)]
+pub fn follow(order: &str) -> ResultType<()> {
+    use windows::Win32::System::RemoteDesktop::{WTSDisconnectSession, WTSLogoffSession};
+
+    let Some(session) = crate::platform::get_current_process_session_id() else {
+        bail!("The session is not known.");
+    };
+    // At the sign-in screen there is nobody to sign out.
+    if crate::platform::is_root() {
+        crate::soni_printer::user_of(session)?;
+    }
+    log::info!("Asked by the visitor: {order}");
+    unsafe {
+        match order {
+            "sign-out" => WTSLogoffSession(None, session, false)?,
+            "switch-user" => WTSDisconnectSession(None, session, false)?,
+            _ => bail!("This order is not known here."),
+        }
+    }
+    Ok(())
+}
