@@ -25,14 +25,14 @@ FORGOT = "import 'package:flutter_hbb/common/widgets/soni_forgot.dart';\n"
 PRINTING_NEXT_TO_YOU = "import 'package:flutter_hbb/desktop/widgets/soni_printing.dart';\n"
 CONSTS = "import 'package:flutter_hbb/consts.dart';\n"
 
-# The parts of Windows that the two printing modules use.
+# The parts of Windows that the printing modules and the wake module use.
 WINDOWS_PARTS = (
     'Data_Pdf', 'Foundation', 'Storage_Streams', 'Win32_Graphics_Direct2D_Common',
     'Win32_Graphics_Direct3D', 'Win32_Graphics_Direct3D11', 'Win32_Graphics_Dxgi_Common',
     'Win32_Graphics_Gdi', 'Win32_Graphics_Imaging', 'Win32_Graphics_Printing',
     'Win32_Graphics_Printing_PrintTicket', 'Win32_Storage_Xps', 'Win32_Storage_Xps_Printing',
-    'Win32_System_Com_StructuredStorage', 'Win32_System_Ole', 'Win32_System_RemoteDesktop',
-    'Win32_System_Variant', 'Win32_System_WinRT_Pdf',
+    'Win32_System_Com_StructuredStorage', 'Win32_System_Ole', 'Win32_System_Power',
+    'Win32_System_RemoteDesktop', 'Win32_System_Variant', 'Win32_System_WinRT_Pdf',
 )
 
 # What a message of the base program says in plain words. The program itself
@@ -1807,4 +1807,38 @@ fn can_print(lr: &LoginRequest) -> bool {
          "          _Card(title: 'Printing', children: [\n"
          "            const PrintSetting().marginOnly(left: _kContentHMargin),\n"
          "          ]),\n", 1),
+
+        # ---------------------------------------------------------------
+        # 11. Health and Wake: how busy a computer is, its running programs while an
+        # administrator looks at them, and the wake signal for a sleeping one in the
+        # same place. The console says at every check-in what it wants.
+        # ---------------------------------------------------------------
+        ('src/lib.rs', 'mod soni_access;\n',
+         'mod soni_access;\n'
+         '#[cfg(not(any(target_os = "android", target_os = "ios")))]\nmod soni_console;\n'
+         '#[cfg(not(any(target_os = "android", target_os = "ios")))]\nmod soni_health;\n'
+         '#[cfg(not(any(target_os = "android", target_os = "ios")))]\nmod soni_wake;\n', 1),
+        (sync, """                if conns.is_empty() && !idle_heartbeat_due(&url, last_sent.as_ref()) {
+                    continue;
+                }
+""", """                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                let hurry = crate::soni_console::hurry();
+                #[cfg(any(target_os = "android", target_os = "ios"))]
+                let hurry = false;
+                if conns.is_empty() && !hurry && !idle_heartbeat_due(&url, last_sent.as_ref()) {
+                    continue;
+                }
+""", 1),
+        (sync, """                let response = crate::post_request(url, v.to_string(), "").await;
+                if let Err(err) = &response {
+""", """                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                crate::soni_console::tell(&mut v);
+                let response = crate::post_request(url, v.to_string(), "").await;
+                if let Err(err) = &response {
+""", 1),
+        (sync, """                        if let Some(visits) = rsp.remove("print") {
+""", """                        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                        crate::soni_console::hear(&mut rsp);
+                        if let Some(visits) = rsp.remove("print") {
+""", 1),
     ]
