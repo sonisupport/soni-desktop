@@ -1593,15 +1593,15 @@ pub(crate) mod service;
 """, 1),
         ('src/flutter.rs', """    fn switch_back(&self, peer_id: &str) {
 """, """    fn set_person(&self, name: &str) {
-        self.push_event("soni_person", &[("name", name)], &[]);
+        self.push_event("soni_person", &[("person", name)], &[]);
     }
 
     fn switch_back(&self, peer_id: &str) {
 """, 1),
         ('flutter/lib/models/model.dart', """      } else if (name == 'sync_peer_info') {
 """, """      } else if (name == 'soni_person') {
-        _pi.username = evt['name'];
-        cachedPeerData.peerInfo['username'] = evt['name'];
+        _pi.username = evt['person'];
+        cachedPeerData.peerInfo['username'] = evt['person'];
         notifyListeners();
       } else if (name == 'sync_peer_info') {
 """, 1),
@@ -2156,9 +2156,9 @@ pub fn update_whiteboard(k: String, e: CustomEvent) {
             self.lc.write().unwrap().mark_restarting_remote_device();
         }
 """, 1),
-        ('src/flutter.rs', """        self.push_event("soni_person", &[("name", name)], &[]);
+        ('src/flutter.rs', """        self.push_event("soni_person", &[("person", name)], &[]);
     }
-""", """        self.push_event("soni_person", &[("name", name)], &[]);
+""", """        self.push_event("soni_person", &[("person", name)], &[]);
     }
 
     fn set_drawing(&self, may: bool) {
