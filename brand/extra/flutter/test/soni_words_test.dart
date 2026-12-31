@@ -193,6 +193,23 @@ void main() {
     }
   });
 
+  test('what a visit is called', () {
+    String? nameOf(String id) => {
+          '123456789': 'Front desk',
+          'office_12': 'Office',
+        }[id];
+    expect(visitName('123456789', nameOf), 'Front desk');
+    // Several PowerShell windows to one computer.
+    expect(visitName('123456789 #2', nameOf), 'Front desk #2');
+    expect(visitName('123456789_2', nameOf), 'Front desk #2');
+    // An ID may look like the key of such a window.
+    expect(visitName('office_12', nameOf), 'Office');
+    // Nobody told a name yet.
+    expect(visitName('987654321', nameOf), '987654321');
+    expect(visitName('987654321 #1', nameOf), '987654321 #1');
+    expect(visitName('Till #1', nameOf), 'Till #1');
+  });
+
   test('names of the remote command line', () {
     expect(shellName('Windows'), 'PowerShell');
     expect(shellName('Windows', admin: true), 'PowerShell as administrator');

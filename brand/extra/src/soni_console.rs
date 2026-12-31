@@ -5,7 +5,7 @@
 //! The console decides what it wants. Without a word from it nothing is measured and nothing
 //! is told.
 
-use hbb_common::log;
+use hbb_common::{config::Status, log};
 use serde_derive::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -15,6 +15,9 @@ use std::{
 
 /// So many orders are remembered, to follow each one only once.
 const REMEMBER: usize = 50;
+
+/// Under this word the status file keeps what people here call this computer.
+const NAME: &str = "soni_name";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Order {
@@ -103,6 +106,7 @@ pub fn tell(check_in: &mut Value) {
 /// Reads the console's answer to a check-in.
 pub fn hear(answer: &mut HashMap<&str, Value>) {
     desk().heard();
+    keep_name(answer.remove("name"));
     crate::soni_health::hear(answer.remove("health").as_ref());
     crate::soni_wake::hear(answer.remove("wake").as_ref());
     crate::soni_help::hear(answer.remove("help").as_ref());
@@ -112,6 +116,20 @@ pub fn hear(answer: &mut HashMap<&str, Value>) {
             std::thread::spawn(move || follow(order));
         }
     }
+}
+
+/// Keeps the name that this computer has in the console. An empty text means that it has none.
+fn keep_name(name: Option<Value>) {
+    if let Some(Value::String(name)) = name {
+        Status::set(NAME, name);
+    }
+}
+
+/// What people here call this computer, when the console has a name for it. A visitor sees it
+/// instead of the computer name.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn name() -> Option<String> {
+    Some(Status::get(NAME)).filter(|name| !name.is_empty())
 }
 
 /// True while the console waits for something, so the next check-in should not take a while.
@@ -180,6 +198,19 @@ mod tests {
         assert_eq!(desk.answers, vec![answer(8)]);
         desk.heard();
         assert_eq!(desk.answers, vec![answer(8)]);
+    }
+
+    #[test]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    fn soni_console_keeps_the_name_of_this_computer() {
+        keep_name(Some(json!("Front desk")));
+        assert_eq!(name().as_deref(), Some("Front desk"));
+        // An older console says nothing about it.
+        keep_name(None);
+        assert_eq!(name().as_deref(), Some("Front desk"));
+        // An administrator took the name away.
+        keep_name(Some(json!("")));
+        assert_eq!(name(), None);
     }
 
     #[test]
