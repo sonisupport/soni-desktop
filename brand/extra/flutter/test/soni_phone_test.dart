@@ -88,7 +88,7 @@ void main() {
   });
 
   group('Typing on the phone', () {
-    final empty = '1' * SoniTyped.filler;
+    final empty = SoniTyped.start;
 
     /// The computer's side: takes letters back and adds the new ones.
     String after(String there, String before, String now) {
@@ -149,14 +149,39 @@ void main() {
     });
 
     test('a letter in front of the field is not lost', () {
-      final typed = SoniTyped.between('${empty}abc', '${empty.substring(5)}x11111abc');
+      final typed = SoniTyped.between('${empty}abc', '${'1' * (SoniTyped.filler - 5)}x11111\nabc');
       expect((typed.back, typed.text), (0, 'x'));
     });
 
     test('the field starts afresh before Backspace has nothing left', () {
       expect(SoniTyped.isUsedUp(empty), isFalse);
       expect(SoniTyped.isUsedUp('${empty}hello'), isFalse);
+      expect(SoniTyped.isUsedUp(empty.substring(0, SoniTyped.filler)), isTrue);
       expect(SoniTyped.isUsedUp('1' * 500), isTrue);
+    });
+
+    test('the keyboard sees the first word as a word of its own', () {
+      expect(empty.endsWith('1\n'), isTrue);
+    });
+
+    test('Backspace takes one letter back, also many times in a row', () {
+      final once = empty.substring(0, empty.length - 1);
+      final twice = empty.substring(0, empty.length - 2);
+      for (final now in [once, twice]) {
+        final typed = SoniTyped.between(empty, now);
+        expect((typed.back, typed.text), (1, ''));
+      }
+    });
+
+    test('a letter that comes while the field starts afresh', () {
+      final once = empty.substring(0, empty.length - 1);
+      expect(soniStillOld(once, '${once}a'), isTrue);
+      expect(soniStillOld(once, '${empty}a'), isFalse);
+      expect(soniStillOld('${empty}word', '${empty}words'), isTrue);
+      expect(soniStillOld('${empty}word', '${empty}a'), isFalse);
+      expect(soniStillOld('', '${empty}a'), isFalse);
+      final typed = SoniTyped.between(once, '${once}a');
+      expect((typed.back, typed.text), (0, 'a'));
     });
 
     test('Enter behind a word is a key of its own', () {

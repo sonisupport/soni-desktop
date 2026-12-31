@@ -94,9 +94,7 @@ CUTS = (
      '  }\n\n'
      '  // The keyboard did not know yet that the field is empty.\n'
      '  bool _isLate(String newValue) =>\n'
-     '      newValue.length > _emptied.length &&\n'
-     '      _emptied.length > initText.length &&\n'
-     '      newValue.startsWith(_emptied) &&\n'
+     '      soniStillOld(_emptied, newValue) &&\n'
      '      DateTime.now().difference(_emptiedAt) < const Duration(milliseconds: 300);\n\n'),
     (ANDROID + 'res/values/styles.xml', '    <style name="Transparent"', '</resources>', ''),
 )
@@ -143,10 +141,22 @@ def changes(name):
          '      "login_name": loginName,\n      "device_group_name": device_group_name,\n'
          '      if (alias.isNotEmpty) "alias": alias,\n    };\n', 1),
 
+        # With a keyboard at the phone, Android draws a green frame around the whole app.
+        *[(ANDROID + folder + '/styles.xml',
+           '        <item name="android:windowBackground">@drawable/launch_background</item>\n',
+           '        <item name="android:windowBackground">@drawable/launch_background</item>\n'
+           '        <item name="android:defaultFocusHighlightEnabled">false</item>\n', 1)
+          for folder in ('res/values', 'res/values-night')],
+
         # Typing during a visit counts as use, else the lock would come in the middle of it.
         ('flutter/lib/mobile/pages/remote_page.dart',
          "import '../widgets/dialog.dart';\n",
          "import '../soni_typed.dart';\nimport '../soni_used.dart';\nimport '../widgets/dialog.dart';\n", 1),
+        ('flutter/lib/mobile/pages/remote_page.dart',
+         "final initText = '1' * 1024;\n", 'final initText = SoniTyped.start;\n', 1),
+        # The finger help has the lower half of the screen. The keys stay with the keyboard.
+        ('flutter/lib/mobile/pages/remote_page.dart',
+         '              showGestureHelp: _showGestureHelp);\n', '              showGestureHelp: false);\n', 1),
         ('flutter/lib/mobile/pages/remote_page.dart',
          '  void handleSoftKeyboardInput(String newValue) {\n'
          '    if (!inputModel.keyboardInputAllowed) {\n'
@@ -319,16 +329,41 @@ def changes(name):
          '                          color: MyTheme.accent)\n', '                          color: MyTheme.soniAccent)\n', 1),
         ('flutter/lib/common/widgets/chat_page.dart',
          '                        color: MyTheme.accent,\n', '                        color: MyTheme.soniAccent,\n', 1),
+        ('flutter/lib/common/widgets/dialog.dart',
+         'color: MyTheme.lightTheme.primaryColor),',
+         'color: isMobile\n'
+         '                ? MyTheme.soniRed\n'
+         '                : MyTheme.lightTheme.primaryColor),', 2),
         ('flutter/lib/common/widgets/chat_page.dart',
          '                              isOwnMessage ? MyTheme.accent : Colors.blueGrey,\n',
          '                              isOwnMessage\n'
          '                                  ? (isMobile ? MyTheme.soniRed : MyTheme.accent)\n'
          '                                  : Colors.blueGrey,\n', 1),
+        # The switch in the red bar: the chosen side is the bright one.
         ('flutter/lib/mobile/pages/file_manager_page.dart',
-         'activeBgColor: [MyTheme.idColor],', 'activeBgColor: [MyTheme.soniRed],', 1),
+         'activeBgColor: [MyTheme.idColor],\n'
+         '            inactiveBgColor: Theme.of(context).brightness == Brightness.light\n'
+         '                ? MyTheme.grayBg\n'
+         '                : null,\n'
+         '            inactiveFgColor: Theme.of(context).brightness == Brightness.light\n'
+         '                ? Colors.black54\n'
+         '                : null,\n'
+         '            totalSwitches: 2,\n'
+         '            minWidth: 100,\n',
+         'activeBgColor: const [Colors.white],\n'
+         '            activeFgColor: MyTheme.soniRed,\n'
+         '            inactiveBgColor: Colors.black26,\n'
+         '            inactiveFgColor: Colors.white,\n'
+         '            totalSwitches: 2,\n'
+         '            minWidth: 118,\n', 1),
         ('flutter/lib/mobile/pages/file_manager_page.dart',
          'color: MyTheme.accent50,', 'color: MyTheme.soniAccent.withOpacity(0.2),', 1),
         ('flutter/lib/mobile/pages/terminal_page.dart', '? Colors.blue\n', '? MyTheme.soniRed\n', 1),
+        ('flutter/lib/mobile/pages/terminal_page.dart',
+         '      bottom: _sysKeyboardHeight,\n      child: Container(\n        key: _keyboardKey,\n',
+         '      // The keys stay above the bar that newer phones draw over the page.\n'
+         '      bottom: _sysKeyboardHeight + MediaQuery.of(context).padding.bottom,\n'
+         '      child: Container(\n        key: _keyboardKey,\n', 1),
         ('flutter/lib/common.dart',
          '        primary: Colors.blue, secondary: accent, background: grayBg),\n',
          '        primary: isMobile ? soniRed : Colors.blue,\n'
