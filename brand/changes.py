@@ -1526,6 +1526,68 @@ pub(crate) mod service;
         onPressed: () => askForSignOut(pi, sessionId, ffi.dialogManager)));
   }
 """, 1),
+        # Somebody can sign in or out during a visit without a break in it. The helped computer
+        # says who is there now, or the menu would not have the two entries, or the wrong name.
+        (conn, """        #[cfg(feature = "unix-file-copy-paste")]
+        let rx_clip_holder;
+""", """        #[cfg(windows)]
+        let mut person = None;
+        #[cfg(feature = "unix-file-copy-paste")]
+        let rx_clip_holder;
+""", 1),
+        (conn, """                    #[cfg(windows)]
+                    conn.portable_check();
+""", """                    #[cfg(windows)]
+                    conn.portable_check();
+                    #[cfg(windows)]
+                    conn.tell_person(&mut person).await;
+""", 1),
+        (conn, """    async fn send_before_close(&mut self, msg: Message) {
+""", """    #[cfg(windows)]
+    async fn tell_person(&mut self, told: &mut Option<String>) {
+        if !self.is_authed_remote_conn() || !crate::is_support_remote_print(&self.lr.version) {
+            return;
+        }
+        let now = crate::platform::get_active_username();
+        if told.as_ref() == Some(&now) {
+            return;
+        }
+        let mut misc = Misc::new();
+        misc.set_soni_order(format!("{}{now}", crate::soni_orders::PERSON));
+        let mut msg_out = Message::new();
+        msg_out.set_misc(misc);
+        self.send(msg_out).await;
+        *told = Some(now);
+    }
+
+    async fn send_before_close(&mut self, msg: Message) {
+""", 1),
+        ('src/client/io_loop.rs', """                    Some(misc::Union::FollowCurrentDisplay(d_idx)) => {
+""", """                    Some(misc::Union::SoniOrder(note)) => {
+                        if let Some(name) = note.strip_prefix(crate::soni_orders::PERSON) {
+                            self.handler.set_person(name);
+                        }
+                    }
+                    Some(misc::Union::FollowCurrentDisplay(d_idx)) => {
+""", 1),
+        ('src/ui_session_interface.rs', """    fn switch_back(&self, id: &str);
+""", """    fn switch_back(&self, id: &str);
+    fn set_person(&self, _name: &str) {}
+""", 1),
+        ('src/flutter.rs', """    fn switch_back(&self, peer_id: &str) {
+""", """    fn set_person(&self, name: &str) {
+        self.push_event("soni_person", &[("name", name)], &[]);
+    }
+
+    fn switch_back(&self, peer_id: &str) {
+""", 1),
+        ('flutter/lib/models/model.dart', """      } else if (name == 'sync_peer_info') {
+""", """      } else if (name == 'soni_person') {
+        _pi.username = evt['name'];
+        cachedPeerData.peerInfo['username'] = evt['name'];
+        notifyListeners();
+      } else if (name == 'sync_peer_info') {
+""", 1),
         # The panel says at every check-in which visits may print.
         (sync, """                        #[cfg(target_os = "windows")]
                         if let Some(order) = rsp.remove("update") {
