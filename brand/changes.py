@@ -2255,4 +2255,91 @@ import '../widgets/soni_draw_layer.dart';
 
 class _RecordMenu extends StatelessWidget {
 """, 1),
+        # 14. "Restart in safe mode": Windows starts with only its most basic parts, for repairs.
+        # The console says whether the visitor is an administrator.
+        ('src/lib.rs', 'mod soni_printer;\n',
+         'mod soni_printer;\n#[cfg(any(windows, test))]\nmod soni_safemode;\n', 1),
+        (conn, """                        } else if self.is_authed_remote_conn() && self.peer_keyboard_enabled() {
+                            if let Err(e) = crate::soni_orders::follow(&order) {
+""", """                        } else if order == crate::soni_safemode::ORDER {
+                            if self.is_authed_remote_conn() && self.restart {
+                                if let Err(e) = crate::soni_safemode::go(self.inner.id).await {
+                                    self.send_notice("Restart in safe mode", &e.to_string())
+                                        .await;
+                                }
+                            }
+                        } else if self.is_authed_remote_conn() && self.peer_keyboard_enabled() {
+                            if let Err(e) = crate::soni_orders::follow(&order) {
+""", 1),
+        (conn, """    async fn send_not_printed(&mut self, why: &str) {
+        let mut msg_out = Message::new();
+        let res = MessageBox {
+            msgtype: "custom-nook-nocancel-hasclose".to_owned(),
+            title: "Not printed".to_owned(),
+            text: why.to_owned(),
+""", """    async fn send_not_printed(&mut self, why: &str) {
+        self.send_notice("Not printed", why).await;
+    }
+
+    #[cfg(windows)]
+    async fn send_notice(&mut self, title: &str, text: &str) {
+        let mut msg_out = Message::new();
+        let res = MessageBox {
+            msgtype: "custom-nook-nocancel-hasclose".to_owned(),
+            title: title.to_owned(),
+            text: text.to_owned(),
+""", 1),
+        # The service takes everything back after the next normal start.
+        ('src/platform/windows.rs', """    status_handle.set_service_status(next_status)?;
+
+    let mut session_id =""", """    status_handle.set_service_status(next_status)?;
+    crate::soni_safemode::guard();
+
+    let mut session_id =""", 1),
+        # A visit has its own window. What the app has written down is all it knows there.
+        ('flutter/lib/common/hbbs/hbbs.dart', """      'avatar': avatar,
+      'status': status""", """      'avatar': avatar,
+      'is_admin': isAdmin,
+      'status': status""", 1),
+        (toolbar, "import 'package:flutter_hbb/common/widgets/soni_sign_out.dart';\n",
+         "import 'package:flutter_hbb/common/widgets/soni_safe_mode.dart';\n"
+         "import 'package:flutter_hbb/common/widgets/soni_sign_out.dart';\n", 1),
+        (toolbar, """          actionId: kShortcutActionRestartRemote),
+    );
+  }
+""", """          actionId: kShortcutActionRestartRemote),
+    );
+  }
+  if (isDefaultConn && canStartSafe(ffiModel)) {
+    v.add(TTextMenu(
+        child: const Text(kSafeMode),
+        onPressed: () => askForSafeMode(pi, sessionId, ffi.dialogManager)));
+  }
+""", 1),
+        (remote, "import 'package:flutter_hbb/desktop/widgets/soni_live.dart';\n",
+         "import 'package:flutter_hbb/common/widgets/soni_safe_mode.dart';\n"
+         "import 'package:flutter_hbb/desktop/widgets/soni_live.dart';\n", 1),
+        (remote, """            pi, peerId ?? '', sessionId, ffi.dialogManager),
+        padding: padding,
+        dismissOnClicked: true,
+        dismissCallback: cancelFunc,
+      ));
+    }
+""", """            pi, peerId ?? '', sessionId, ffi.dialogManager),
+        padding: padding,
+        dismissOnClicked: true,
+        dismissCallback: cancelFunc,
+      ));
+    }
+
+    if (canStartSafe(ffi.ffiModel)) {
+      menu.add(MenuEntryButton<String>(
+        childBuilder: (TextStyle? style) => Text(kSafeMode, style: style),
+        proc: () => askForSafeMode(pi, sessionId, ffi.dialogManager),
+        padding: padding,
+        dismissOnClicked: true,
+        dismissCallback: cancelFunc,
+      ));
+    }
+""", 1),
     ]
