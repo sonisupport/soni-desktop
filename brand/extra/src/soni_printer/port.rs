@@ -75,6 +75,13 @@ const PRINT_SERVICE: &str =
 /// The default printers of the people here are written down in this place as long as our printer
 /// is there. So the next start can put them back when the program was stopped the hard way.
 const NOTES: &str = r"SOFTWARE\Soni Desktop Printer";
+/// Unless this is 1, Windows makes the printer that was used last the default printer.
+const MODE: &str = "LegacyDefaultPrinterMode";
+/// Stands behind the person in our notes, with what MODE was before. Empty: it was not there.
+const MODE_NOTE: &str = " mode";
+/// A program may take our printer as the default one for a moment, only to print on it. After
+/// this time the one from before comes back.
+const PATIENCE: Duration = Duration::from_secs(10);
 /// A document of this size or more is not taken.
 pub const MOST: usize = 200 * 1024 * 1024;
 /// A document that brings nothing for so long is dropped.
@@ -91,6 +98,9 @@ pub struct Printer {
     user: String,
     /// The default printer of the person who is signed in here.
     before: Option<String>,
+    /// Since when ours is in its place, and how long it may stay there.
+    taken: Option<Instant>,
+    patience: Duration,
     documents: mpsc::Receiver<Document>,
     stop: Option<oneshot::Sender<()>>,
     listener: Option<JoinHandle<()>>,
@@ -111,6 +121,8 @@ impl Printer {
         // From here on everything is taken back when something goes wrong.
         let mut printer = Self {
             before: None,
+            taken: None,
+            patience: Duration::ZERO,
             port,
             user,
             documents,
@@ -119,6 +131,10 @@ impl Printer {
         };
         is_open.recv()??;
         printer.keep_default();
+        match hold_mode(&printer.user) {
+            Ok(()) => printer.patience = PATIENCE,
+            Err(e) => log::warn!("Windows chooses the default printer by itself: {e}"),
+        }
 
         port_order("AddPort", &printer.port)?;
         if let Err(e) = add_printer(&printer.port, &printer.user) {
@@ -140,19 +156,22 @@ impl Printer {
         self.user == user
     }
 
-    /// Windows can make the printer that was used last the default printer. This puts the one
-    /// back that was there before.
+    /// Puts the default printer back when ours has taken its place.
     pub fn keep_default(&mut self) {
         match default_printer(&self.user) {
             Some(now) if !is_ours(&now) => {
+                self.taken = None;
                 if self.before.as_ref() != Some(&now) {
                     write_down(&self.user, &now).ok();
                     self.before = Some(now);
                 }
             }
             Some(_) => {
-                if let Some(before) = &self.before {
-                    put_back(&self.user, before);
+                let since = *self.taken.get_or_insert_with(Instant::now);
+                if since.elapsed() >= self.patience {
+                    if let Some(before) = &self.before {
+                        put_back(&self.user, before);
+                    }
                 }
             }
             None => {}
@@ -162,6 +181,7 @@ impl Printer {
 
 impl Drop for Printer {
     fn drop(&mut self) {
+        self.patience = Duration::ZERO;
         self.keep_default();
         remove_printers(&self.port);
         // A document that is still on its way ends here. Windows would wait for it otherwise.
@@ -177,6 +197,7 @@ impl Drop for Printer {
         if default_printer(&self.user).map_or(false, |now| !is_ours(&now)) {
             forget(&self.user);
         }
+        free_mode(&self.user);
     }
 }
 
@@ -190,7 +211,9 @@ pub fn at_start() {
 
 fn clean_up() {
     // The default printer comes first. Without ours Windows would choose one by itself.
-    let notes = notes();
+    let (modes, notes): (Vec<_>, Vec<_>) = notes()
+        .into_iter()
+        .partition(|(name, _)| name.ends_with(MODE_NOTE));
     for (user, before) in &notes {
         put_back(user, before);
     }
@@ -199,6 +222,9 @@ fn clean_up() {
         if put_back(user, before) {
             forget(user);
         }
+    }
+    for (name, _) in &modes {
+        free_mode(name.trim_end_matches(MODE_NOTE));
     }
     // After an error Windows holds a port until its next start. No use to wait for an old one.
     let until = Instant::now() + if was_there { MOMENT } else { Duration::ZERO };
@@ -614,7 +640,41 @@ fn put_back(user: &str, before: &str) -> bool {
     }
 }
 
-/// Person and default printer, as written down.
+/// As long as our printer is there, Windows does not choose the default printer by itself. It
+/// would take ours after every document.
+fn hold_mode(user: &str) -> io::Result<()> {
+    let choice = choice_of(user, KEY_READ | KEY_WRITE)?;
+    let before: Option<u32> = choice.get_value(MODE).ok();
+    if before != Some(1) {
+        let before = before.map(|mode| mode.to_string()).unwrap_or_default();
+        write_down(&format!("{user}{MODE_NOTE}"), &before)?;
+        choice.set_value(MODE, &1u32)?;
+    }
+    Ok(())
+}
+
+/// Windows chooses again when it did so before. Of a person who has signed out the note stays
+/// until the next time.
+fn free_mode(user: &str) {
+    let note = format!("{user}{MODE_NOTE}");
+    let done = || -> io::Result<()> {
+        let notes = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(NOTES)?;
+        let before: String = notes.get_value(&note)?;
+        let choice = choice_of(user, KEY_READ | KEY_WRITE)?;
+        match before.parse::<u32>() {
+            Ok(mode) => choice.set_value(MODE, &mode),
+            Err(_) => {
+                choice.delete_value(MODE).ok();
+                Ok(())
+            }
+        }
+    };
+    if done().is_ok() {
+        forget(&note);
+    }
+}
+
+/// Person and default printer, as written down, and what is noted with MODE_NOTE.
 fn notes() -> Vec<(String, String)> {
     let Ok(notes) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(NOTES) else {
         return Vec::new();
