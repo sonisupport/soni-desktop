@@ -12,6 +12,7 @@ Server settings come from the environment, so that they are not in this script:
 SONI_BUILD, when it is set, is the build number for a test. See build_number.
 The script stops when a patch point is not exactly as expected.
 """
+import hashlib
 import importlib.util
 import os
 import re
@@ -37,8 +38,10 @@ typing without doubled letters there, clear messages instead of Windows error
 boxes, a troubleshooter, no window on the other computer when somebody
 connects to it, an access code with which the administrators, and the people
 they allow, can connect, updates that a Windows computer gets by itself from
-the control panel, a link for somebody who forgot the password, and
-recordings of visits when the control panel asks for them.
+the control panel, a link for somebody who forgot the password, recordings of
+visits when the control panel asks for them, printing on the printer next to
+you, and the health of a computer for the administrators. The phone apps have
+pages of their own, lock themselves, and cannot be opened from another computer.
 
 It is distributed under the GNU Affero General Public License, version 3,
 in the hope that it will be useful, but WITHOUT ANY WARRANTY.
@@ -53,9 +56,8 @@ UNUSED = (
     '.github/FUNDING.yml', '.github/ISSUE_TEMPLATE', '.github/actions', '.github/pull_request_template.md',
     '.github/requirements', '.github/scripts', '.github/workflows',
     'res/msi', 'res/fdroid', 'res/bump.sh',
-    'flutter/android', 'flutter/ios', 'flutter/build_android.sh', 'flutter/build_android_deps.sh',
-    'flutter/build_fdroid.sh', 'flutter/build_ios.sh', 'flutter/ios_arm64.sh', 'flutter/ios_x64.sh',
-    'flutter/ndk_arm.sh', 'flutter/ndk_arm64.sh', 'flutter/ndk_x64.sh', 'flutter/ndk_x86.sh',
+    'flutter/build_android.sh', 'flutter/build_fdroid.sh', 'flutter/build_ios.sh', 'flutter/ios_x64.sh',
+    'flutter/ndk_arm.sh', 'flutter/ndk_x86.sh',
 )
 # Not changed: library patches with the name of their author, version patches
 # with download addresses, and licence files.
@@ -149,12 +151,12 @@ WHY_LINK = """          TextButton(
 """
 
 
-def own_changes():
-    """The list in changes.py. This script runs without a search path for modules."""
-    spec = importlib.util.spec_from_file_location('changes', os.path.join(HERE, 'changes.py'))
+def own(name):
+    """One of the lists in this folder. This script runs without a search path for modules."""
+    spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, f'{name}.py'))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.changes(NAME)
+    return module
 
 
 def specials(cfg):
@@ -374,6 +376,7 @@ PARTED = re.compile(f'(?<![a-z])({OLD[0]})([{OLD[1]}\u00fc])({OLD[2:4]})([ ._]?)
 GIT_LINE = re.compile(r'(?:^|[\s{,])(?:git|branch|rev|source|ref|resolved-ref|url)\s*[=:]')
 LOCKS = ('Cargo.toml', 'Cargo.lock', 'pubspec.yaml', 'pubspec.lock')
 RULES = [(re.compile(orig(pat)), new) for pat, new in (
+    (r'com\.carriez\.flutter_?[hH]bb\b', 'com.soniinteriors.sonidesktop'),
     (r'com\.carriez', 'com.soniinteriors'),
     (r'OldName(?= [A-Za-z(])', NAME),
     (r'(?<=[a-z] )OldName(?!\.(?:app|exe|dmg|msi)\b)(?=["\'.,;:)!?\s]|$)', NAME),
@@ -536,8 +539,12 @@ def main():
             os.path.join(root, 'libs/hbb_common/src/config.rs')).decode():
         sys.exit('This is not a clean upstream checkout.')
 
+    phone = own('phone')
     problems = []
-    for name, old, new, count in specials(cfg) + own_changes():
+    for name, sum256 in phone.INSTEAD.items():
+        if hashlib.sha256(read(os.path.join(root, name))).hexdigest() != sum256:
+            problems.append(f'{name}: the base program changed it, compare it with brand/instead')
+    for name, old, new, count in specials(cfg) + own('changes').changes(NAME) + phone.changes(NAME):
         name, old, new = orig(name), orig(old), orig(new)
         path = os.path.join(root, name)
         text = read(path).decode('utf-8')
@@ -546,10 +553,20 @@ def main():
             problems.append(f'{name}: found {found}, expected {count}: {old[:90]!r}')
             continue
         write(path, text.replace(old, new).encode('utf-8'))
+    for name, first, last, new in phone.CUTS:
+        name, first, last, new = orig(name), orig(first), orig(last), orig(new)
+        path = os.path.join(root, name)
+        text = read(path).decode('utf-8')
+        start = text.find(first)
+        end = text.find(last, start + len(first)) if last else len(text)
+        if text.count(first) != 1 or end < 0:
+            problems.append(f'{name}: no single part from {first[:60]!r} to {last[:60]!r}')
+            continue
+        write(path, (text[:start] + new + text[end:]).encode('utf-8'))
     if problems:
         sys.exit('Patch points changed:\n' + '\n'.join(problems))
 
-    for part in UNUSED:
+    for part in UNUSED + phone.REMOVED:
         path = os.path.join(root, *part.split('/'))
         if os.path.isdir(path):
             shutil.rmtree(path)
@@ -568,10 +585,16 @@ def main():
             if rename_file(path):
                 renamed.append(rel)
 
+    for old, new in phone.MOVES:
+        dest = os.path.join(root, new)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        os.rename(os.path.join(root, old), dest)
+        os.removedirs(os.path.dirname(os.path.join(root, old)))
+
     write(os.path.join(root, 'NOTICE.txt'), NOTICE.encode())
 
-    # Icons replace a file. The files in extra are new.
-    copied = {'icons': 0, 'extra': 0}
+    # Icons and own versions replace a file. The files in extra are new.
+    copied = {'icons': 0, 'instead': 0, 'extra': 0}
     for part in copied:
         start = os.path.join(HERE, part)
         for folder, _, names in os.walk(start):
@@ -579,7 +602,7 @@ def main():
                 src = os.path.join(folder, n)
                 rel = os.path.relpath(src, start)
                 dest = os.path.join(root, rel)
-                if os.path.isfile(dest) != (part == 'icons'):
+                if os.path.isfile(dest) != (part != 'extra'):
                     sys.exit(f'{part}: the target is not as expected: {rel}')
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
                 shutil.copyfile(src, dest)
@@ -591,7 +614,8 @@ def main():
     number = build_number()
     write(path, text.replace('const BUILD: u64 = 0;', f'const BUILD: u64 = {number};').encode('utf-8'))
 
-    print(f'files changed: {changed}, renamed: {len(renamed)}, icons: {copied["icons"]}, new files: {copied["extra"]}, '
+    print(f'files changed: {changed}, renamed: {len(renamed)}, icons: {copied["icons"]}, own versions: {copied["instead"]}, '
+          f'new files: {copied["extra"]}, '
           f'build number: {number}')
     for r in renamed:
         print('  renamed', r)

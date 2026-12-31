@@ -76,6 +76,21 @@ save(draw(48, None, WHITE, zoom=1.3), 'res/mac-tray-light-x2.png')
 save(mac(1024), 'flutter/macos/Runner/AppIcon.icns',
      append_images=[mac(s) for s in (16, 32, 64, 128, 256, 512)])
 
+# Android: a square and a circle for older phones. Newer ones cut the shape themselves and lay the
+# white sign over the color; only the middle, 66 of 108 parts, is sure to be seen there.
+res = 'flutter/android/app/src/main/res/mipmap-'
+for folder, size in (('mdpi', 48), ('hdpi', 72), ('xhdpi', 96), ('xxhdpi', 144), ('xxxhdpi', 192)):
+    save(app(size), f'{res}{folder}/ic_launcher.png')
+    save(draw(size, RED, WHITE, radius=0.5, zoom=0.78), f'{res}{folder}/ic_launcher_round.png')
+    save(draw(size * 9 // 4, None, WHITE, zoom=0.6), f'{res}{folder}/ic_launcher_foreground.png')
+
+# iPhone: Apple rounds the corners and refuses pictures that can be seen through.
+apple = 'flutter/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-'
+for size, scales in (('20', (1, 2, 3)), ('29', (1, 2, 3)), ('40', (1, 2, 3)), ('60', (2, 3)), ('76', (1, 2)),
+                     ('83.5', (2,)), ('1024', (1,))):
+    for scale in scales:
+        save(app(round(float(size) * scale)).convert('RGB'), f'{apple}{size}x{size}@{scale}x.png')
+
 for name in ('flutter/assets/icon.svg', 'res/logo.svg', 'res/logo-header.svg', 'res/design.svg',
              'res/scalable.svg'):
     path = os.path.join(OUT, name)
