@@ -2156,9 +2156,9 @@ pub fn update_whiteboard(k: String, e: CustomEvent) {
             self.lc.write().unwrap().mark_restarting_remote_device();
         }
 """, 1),
-        ('src/flutter.rs', """        self.push_event("soni_person", &[("name", name)], &[]);
+        ('src/flutter.rs', """        self.push_event("soni_person", &[("person", name)], &[]);
     }
-""", """        self.push_event("soni_person", &[("name", name)], &[]);
+""", """        self.push_event("soni_person", &[("person", name)], &[]);
     }
 
     fn set_drawing(&self, may: bool) {
