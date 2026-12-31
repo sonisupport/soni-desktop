@@ -30,6 +30,7 @@ HELP_LINK = "import 'package:flutter_hbb/common/widgets/soni_help_link.dart';\n"
 DRAW = "import 'package:flutter_hbb/common/widgets/soni_draw.dart';\n"
 PRINTING_NEXT_TO_YOU = "import 'package:flutter_hbb/desktop/widgets/soni_printing.dart';\n"
 CONSTS = "import 'package:flutter_hbb/consts.dart';\n"
+NAMES = "import 'package:flutter_hbb/common/widgets/soni_name.dart';\n"
 
 # Files of the base program with a version of our own in the folder instead: the check sum of the
 # base file that ours was made from.
@@ -2042,6 +2043,34 @@ pub fn close(conns: Vec<i32>) {
     return false;
   }
 ''', 1),
+        # During a visit the computer is called by its name in the console, not by its computer
+        # name. It tells the name itself. So the tab, the window's title and every question that
+        # names the computer show it (extra/src/soni_console.rs, soni_name.dart).
+        (conn, "            pi.hostname = crate::whoami_hostname();\n",
+         "            pi.hostname = crate::soni_console::name().unwrap_or_else(crate::whoami_hostname);\n", 1),
+        (common, WORDS, NAMES + WORDS, 1),
+        (common, """  String label = alias.isEmpty ? peerId : alias;
+  try {
+    String peer = bind.mainGetPeerSync(id: peerId);
+    Map<String, dynamic> config = jsonDecode(peer);
+    if (config['info']['hostname'] is String) {
+      String hostname = config['info']['hostname'];
+      if (hostname.isNotEmpty &&
+          !label.toLowerCase().contains(hostname.toLowerCase())) {
+        label += "@$hostname";
+      }
+    }
+  } catch (e) {
+    debugPrint("Failed to get hostname:$e");
+  }
+  return label;
+}
+""", """  return alias.isEmpty ? nameOfVisit(peerId) : alias;
+}
+""", 1),
+        (model, WORDS, NAMES + WORDS, 1),
+        (model, "    _pi.hostname = evt['hostname'];\n",
+         "    _pi.hostname = evt['hostname'];\n    nameTold();\n", 1),
         # 13. Drawing on the other screen. The window with the marks is the base program's
         # "whiteboard", its Windows part is a version of our own (see INSTEAD).
         ('src/lib.rs', """mod soni_orders;

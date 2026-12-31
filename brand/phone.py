@@ -135,7 +135,7 @@ def changes(name):
          "        note = json['note'] ?? '',\n        alias = json['alias'] ?? '';\n\n  static Peer toPeer(", 1),
         ('flutter/lib/common/hbbs/hbbs.dart',
          '      "note": p.note,\n    });\n',
-         '      "note": p.note,\n      if (isMobile) "alias": p.alias, // the phone shows the name from the console\n    });\n', 1),
+         '      "note": p.note,\n      "alias": p.alias, // the name from the console\n    });\n', 1),
         ('flutter/lib/models/peer_model.dart',
          '      "login_name": loginName,\n      "device_group_name": device_group_name,\n    };\n',
          '      "login_name": loginName,\n      "device_group_name": device_group_name,\n'
