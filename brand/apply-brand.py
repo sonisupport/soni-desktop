@@ -32,7 +32,7 @@ NOTICE = f'''{NAME}
 
 This program is a modified version of free software.
 Copyright (C) Purslane Tech Pte. Ltd. and its contributors.
-Modified by {MAKER}, December 2026: name, icons, server settings and links,
+Modified by {MAKER}, since December 2026: name, icons, server settings and links,
 a live connection light, one list with all permissions, PowerShell buttons and
 typing without doubled letters there, clear messages instead of Windows error
 boxes, a troubleshooter, no window on the other computer when somebody
@@ -40,8 +40,10 @@ connects to it, an access code with which the administrators, and the people
 they allow, can connect, updates that a Windows computer gets by itself from
 the control panel, a link for somebody who forgot the password, recordings of
 visits when the control panel asks for them, printing on the printer next to
-you, and the health of a computer for the administrators. The phone apps have
-pages of their own, lock themselves, and cannot be opened from another computer.
+you, the health of a computer for the administrators, a button to ask for help,
+letting a coworker in with one click, and drawing on the other screen. The phone
+apps have pages of their own, lock themselves, and cannot be opened from another
+computer.
 
 It is distributed under the GNU Affero General Public License, version 3,
 in the hope that it will be useful, but WITHOUT ANY WARRANTY.
@@ -541,7 +543,7 @@ def main():
 
     phone = own('phone')
     problems = []
-    for name, sum256 in phone.INSTEAD.items():
+    for name, sum256 in {**phone.INSTEAD, **own('changes').INSTEAD}.items():
         if hashlib.sha256(read(os.path.join(root, name))).hexdigest() != sum256:
             problems.append(f'{name}: the base program changed it, compare it with brand/instead')
     for name, old, new, count in specials(cfg) + own('changes').changes(NAME) + phone.changes(NAME):

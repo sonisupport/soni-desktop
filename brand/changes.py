@@ -14,6 +14,9 @@ are in the folder extra. Each entry: file, old text, new text, how often.
 8. A link for somebody who forgot the password.
 9. Visits are recorded when the panel says so.
 10. What is printed on the other computer comes out of a printer next to you.
+11. Administrators see how a computer is doing, and a computer wakes another one.
+12. A person asks for help, or lets a coworker in.
+13. The visitor draws on the screen of the other computer.
 """
 WORDS = "import 'package:flutter_hbb/common/widgets/soni_words.dart';\n"
 LIVE = "import 'package:flutter_hbb/desktop/widgets/soni_live.dart';\n"
@@ -24,8 +27,15 @@ ONLY_HERE = "import 'package:flutter_hbb/common/widgets/soni_only_here.dart';\n"
 FORGOT = "import 'package:flutter_hbb/common/widgets/soni_forgot.dart';\n"
 HELP = "import 'package:flutter_hbb/desktop/widgets/soni_help.dart';\n"
 HELP_LINK = "import 'package:flutter_hbb/common/widgets/soni_help_link.dart';\n"
+DRAW = "import 'package:flutter_hbb/common/widgets/soni_draw.dart';\n"
 PRINTING_NEXT_TO_YOU = "import 'package:flutter_hbb/desktop/widgets/soni_printing.dart';\n"
 CONSTS = "import 'package:flutter_hbb/consts.dart';\n"
+
+# Files of the base program with a version of our own in the folder instead: the check sum of the
+# base file that ours was made from.
+INSTEAD = {
+    'src/whiteboard/windows.rs': 'd7354f564e1521c557afc6d78d6b368bf4ae3dda54876d7850d9e954ccbb5060',
+}
 
 # The parts of Windows that the printing modules and the wake module use.
 WINDOWS_PARTS = (
@@ -162,6 +172,8 @@ def changes(name):
     home = 'flutter/lib/desktop/pages/desktop_home_page.dart'
     tabs = 'flutter/lib/desktop/pages/desktop_tab_page.dart'
     remote = 'flutter/lib/desktop/pages/remote_tab_page.dart'
+    picture = 'flutter/lib/desktop/pages/remote_page.dart'
+    bar = 'flutter/lib/desktop/widgets/remote_toolbar.dart'
     shell = 'flutter/lib/desktop/pages/terminal_tab_page.dart'
     typing = 'flutter/lib/models/terminal_model.dart'
     page = 'flutter/lib/desktop/pages/terminal_page.dart'
@@ -1544,8 +1556,10 @@ pub(crate) mod service;
                     #[cfg(windows)]
                     conn.tell_person(&mut person).await;
 """, 1),
-        (conn, """    async fn send_before_close(&mut self, msg: Message) {
-""", """    #[cfg(windows)]
+        (conn, """    /// For the last message before the connection closes, so WebRTC and KCP get to deliver it.
+    async fn send_before_close(&mut self, msg: Message) {
+""", """    /// Tells the visitor's app who is signed in here now.
+    #[cfg(windows)]
     async fn tell_person(&mut self, told: &mut Option<String>) {
         if !self.is_authed_remote_conn() || !crate::is_support_remote_print(&self.lr.version) {
             return;
@@ -1562,6 +1576,7 @@ pub(crate) mod service;
         *told = Some(now);
     }
 
+    /// For the last message before the connection closes, so WebRTC and KCP get to deliver it.
     async fn send_before_close(&mut self, msg: Message) {
 """, 1),
         ('src/client/io_loop.rs', """                    Some(misc::Union::FollowCurrentDisplay(d_idx)) => {
@@ -2023,4 +2038,221 @@ pub fn close(conns: Vec<i32>) {
     return false;
   }
 ''', 1),
+        # 13. Drawing on the other screen. The window with the marks is the base program's
+        # "whiteboard", its Windows part is a version of our own (see INSTEAD).
+        ('src/lib.rs', """mod soni_orders;
+mod soni_printer;
+""", """#[cfg(any(windows, all(test, target_os = "linux")))]
+#[cfg_attr(not(windows), allow(dead_code))]
+mod soni_drawing;
+mod soni_orders;
+mod soni_printer;
+""", 1),
+        ('src/whiteboard/mod.rs', """    Cursor(Cursor),
+    Clear,
+""", """    Cursor(Cursor),
+    #[cfg(any(windows, all(test, target_os = "linux")))]
+    Draw(crate::soni_drawing::Packet),
+    Clear,
+""", 1),
+        ('src/whiteboard/client.rs', """    conns.remove(&k);
+    let is_conns_empty = conns.is_empty();
+""", """    // Every visit comes by here at its end, also when it never showed anything.
+    if conns.remove(&k).is_none() {
+        return;
+    }
+    let is_conns_empty = conns.is_empty();
+""", 1),
+        ('src/whiteboard/client.rs', """                            allow_err!(stream.send(&Data::Whiteboard(data)).await);
+""", """                            // A window that is gone can be opened again.
+                            stream.send(&Data::Whiteboard(data)).await?;
+""", 1),
+        ('src/whiteboard/client.rs', """pub fn update_whiteboard(k: String, e: CustomEvent) {
+""", """/// The window is open and listens.
+#[cfg(any(windows, all(test, target_os = "linux")))]
+pub fn is_ready() -> bool {
+    TX_WHITEBOARD
+        .try_read()
+        .map(|tx| tx.is_some())
+        .unwrap_or(false)
+}
+
+pub fn update_whiteboard(k: String, e: CustomEvent) {
+""", 1),
+        (conn, """        #[cfg(windows)]
+        let mut person = None;
+""", """        #[cfg(windows)]
+        let mut person = None;
+        #[cfg(windows)]
+        let mut drawing = crate::soni_drawing::Told::default();
+""", 1),
+        (conn, """                    conn.tell_person(&mut person).await;
+""", """                    conn.tell_person(&mut person).await;
+                    #[cfg(windows)]
+                    conn.tell_drawing(&mut drawing).await;
+""", 1),
+        (conn, """        *told = Some(now);
+    }
+""", """        *told = Some(now);
+    }
+
+    /// Says whether this visitor may draw here, as soon as the console has said it.
+    #[cfg(windows)]
+    async fn tell_drawing(&mut self, told: &mut crate::soni_drawing::Told) {
+        if !self.is_authed_remote_conn() {
+            return;
+        }
+        if let Some(may) = told.next(self.inner.id) {
+            let mut misc = Misc::new();
+            misc.set_soni_order(format!("{}{may}", crate::soni_orders::DRAW));
+            let mut msg_out = Message::new();
+            msg_out.set_misc(misc);
+            self.send(msg_out).await;
+        }
+    }
+""", 1),
+        (conn, """                        if self.is_authed_remote_conn() && self.peer_keyboard_enabled() {
+                            if let Err(e) = crate::soni_orders::follow(&order) {
+""", """                        if let Some(drawn) = order.strip_prefix(crate::soni_orders::DRAW) {
+                            // Showing something needs no right to use mouse and keyboard.
+                            if self.is_authed_remote_conn() {
+                                crate::soni_drawing::take(self.inner.id, drawn);
+                            }
+                        } else if self.is_authed_remote_conn() && self.peer_keyboard_enabled() {
+                            if let Err(e) = crate::soni_orders::follow(&order) {
+""", 1),
+        (conn, """                whiteboard::unregister_whiteboard(whiteboard::get_key_cursor(self.0));
+            }
+""", """                whiteboard::unregister_whiteboard(whiteboard::get_key_cursor(self.0));
+            }
+            #[cfg(windows)]
+            crate::soni_drawing::gone(self.0);
+""", 1),
+        (sync, """                        if let Some(visits) = rsp.remove("print") {
+""", """                        #[cfg(windows)]
+                        if let Some(visits) = rsp.remove("draw") {
+                            crate::soni_drawing::allow(
+                                serde_json::from_value(visits).unwrap_or_default(),
+                            );
+                        }
+                        if let Some(visits) = rsp.remove("print") {
+""", 1),
+        (io, """                            self.handler.set_person(name);
+                        }
+""", """                            self.handler.set_person(name);
+                        } else if let Some(may) = note.strip_prefix(crate::soni_orders::DRAW) {
+                            self.handler.set_drawing(may == "yes");
+                        }
+""", 1),
+        ('src/ui_session_interface.rs', """    fn set_person(&self, _name: &str) {}
+""", """    fn set_person(&self, _name: &str) {}
+    fn set_drawing(&self, _may: bool) {}
+""", 1),
+        ('src/ui_session_interface.rs', """    pub fn soni_order(&self, order: String) {
+        self.lc.write().unwrap().mark_restarting_remote_device();
+""", """    pub fn soni_order(&self, order: String) {
+        // Marks for the other screen go the same way, and nothing breaks off for them.
+        if !order.starts_with(crate::soni_orders::DRAW) {
+            self.lc.write().unwrap().mark_restarting_remote_device();
+        }
+""", 1),
+        ('src/flutter.rs', """        self.push_event("soni_person", &[("name", name)], &[]);
+    }
+""", """        self.push_event("soni_person", &[("name", name)], &[]);
+    }
+
+    fn set_drawing(&self, may: bool) {
+        self.push_event("soni_draw", &[("may", &may.to_string())], &[]);
+    }
+""", 1),
+        (model, WORDS, DRAW + WORDS, 1),
+        (model, '''  WeakReference<FFI> parent;
+  late final SessionID sessionId;
+''', '''  WeakReference<FFI> parent;
+  late final SessionID sessionId;
+  late final draw = SoniDraw(
+      send: (order) => bind.sessionSetCommon(
+          sessionId: sessionId, key: 'soni-order', value: order));
+''', 1),
+        (model, """      } else if (name == 'sync_peer_info') {
+""", """      } else if (name == 'soni_draw') {
+        cachedPeerData.peerInfo['soni_draw'] = evt['may'];
+        draw.told(evt['may'] == 'true');
+      } else if (name == 'sync_peer_info') {
+""", 1),
+        # A new visit hears it from the other computer, another window of the same visit from here.
+        (model, """    cachedPeerData.peerInfo.remove('resolutions');
+""", """    cachedPeerData.peerInfo.remove('resolutions');
+    draw.renew(isCache ? evt['soni_draw'] : null);
+""", 1),
+        (picture, """import '../widgets/kb_layout_type_chooser.dart';
+""", """import '../widgets/kb_layout_type_chooser.dart';
+import '../widgets/soni_draw_layer.dart';
+""", 1),
+        # Above the picture and beside it, so that the mouse of the other computer rests.
+        (picture, """    return Stack(
+      children: paints,
+    );
+  }
+
+  @override
+  bool get wantKeepAlive => true;
+""", """    if (!isWeb) paints.add(Positioned.fill(child: SoniDrawLayer(ffi: _ffi)));
+    return Stack(
+      children: paints,
+    );
+  }
+
+  @override
+  bool get wantKeepAlive => true;
+""", 1),
+        (bar, """      toolbarItems.add(_KeyboardMenu(id: widget.id, ffi: widget.ffi));
+    }
+""", """      toolbarItems.add(_KeyboardMenu(id: widget.id, ffi: widget.ffi));
+    }
+    if (!isWeb && widget.ffi.connType == ConnType.defaultConn) {
+      toolbarItems.add(const _DrawMenu());
+    }
+""", 1),
+        (bar, """class _RecordMenu extends StatelessWidget {
+""", """class _DrawMenu extends StatelessWidget {
+  const _DrawMenu({Key? key}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final model = Provider.of<FfiModel>(context);
+    final pi = model.pi;
+    return AnimatedBuilder(
+      animation: model.draw,
+      builder: (context, _) {
+        final on = model.draw.on;
+        final why = model.draw.why(
+            platform: pi.platform, version: pi.version, person: pi.username);
+        return _IconMenuButton(
+          icon: const SizedBox(
+            width: _ToolbarTheme.buttonSize,
+            height: _ToolbarTheme.buttonSize,
+            child: Icon(Icons.edit, color: Colors.white, size: 18),
+          ),
+          tooltip: why ??
+              (on ? 'Put the pencil away' : 'Draw on the other screen'),
+          onPressed: why == null ? model.draw.toggle : null,
+          color: why != null
+              ? _ToolbarTheme.inactiveColor
+              : on
+                  ? _ToolbarTheme.redColor
+                  : _ToolbarTheme.blueColor,
+          hoverColor: why != null
+              ? _ToolbarTheme.hoverInactiveColor
+              : on
+                  ? _ToolbarTheme.hoverRedColor
+                  : _ToolbarTheme.hoverBlueColor,
+        );
+      },
+    );
+  }
+}
+
+class _RecordMenu extends StatelessWidget {
+""", 1),
     ]
