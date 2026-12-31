@@ -150,6 +150,12 @@ def changes(name):
         ('flutter/lib/mobile/pages/settings_page.dart',
          'class _DisplayPage extends StatefulWidget {\n',
          'Widget soniPicturePage() => const _DisplayPage();\n\nclass _DisplayPage extends StatefulWidget {\n', 1),
+        ('flutter/lib/mobile/pages/settings_page.dart',
+         '      body: SettingsList(sections: [\n',
+         '      body: SettingsList(\n'
+         '          lightTheme:\n              const SettingsThemeData(titleTextColor: MyTheme.soniRed),\n'
+         '          darkTheme:\n              const SettingsThemeData(titleTextColor: MyTheme.soniRedOnDark),\n'
+         '          sections: [\n', 1),
 
         # Android: name, oldest version (Android 7), and the question for finger, face or code.
         (ANDROID + 'res/values/strings.xml', '>OldName<', f'>{name}<', 1),

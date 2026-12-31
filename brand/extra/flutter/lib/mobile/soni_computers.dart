@@ -47,7 +47,7 @@ class _SoniComputersState extends State<SoniComputers>
       if (mounted && _known.length != before) setState(() {});
     });
     gFFI.groupModel.peersModel.addListener(_changed);
-    _clock = Timer.periodic(const Duration(seconds: 15), (_) => _askOnlines());
+    _clock = Timer.periodic(const Duration(seconds: 15), (_) => _tick());
     WidgetsBinding.instance.addPostFrameCallback((_) => _pull(quiet: true));
   }
 
@@ -71,20 +71,29 @@ class _SoniComputersState extends State<SoniComputers>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) return;
-    if (DateTime.now().difference(_pulled) > const Duration(minutes: 5)) {
+    if (state == AppLifecycleState.resumed) _tick();
+  }
+
+  /// Not while a visit covers the list, and not while another app is in front.
+  bool get _seen =>
+      mounted &&
+      ModalRoute.of(context)?.isCurrent == true &&
+      WidgetsBinding.instance.lifecycleState != AppLifecycleState.paused;
+
+  /// Which of them are on, and once a minute the list itself. So "Log out" in the
+  /// console and a new computer arrive here by themselves.
+  void _tick() {
+    if (!_seen) return;
+    if (DateTime.now().difference(_pulled) > const Duration(seconds: 50)) {
       _pull(quiet: true);
     } else {
       _askOnlines();
     }
   }
 
-  /// Asks the server which of them are on. Not while a visit covers the list.
+  /// Asks the server which of them are on.
   void _askOnlines() {
-    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
-    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) {
-      return;
-    }
+    if (!_seen) return;
     final ids = gFFI.groupModel.peersModel.peers.map((p) => p.id).toList();
     if (ids.isNotEmpty) bind.queryOnlines(ids: ids);
   }
