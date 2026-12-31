@@ -67,6 +67,7 @@ namespace SoniTroubleshooter
                             else if (a == "firewall") OpenFirewall(say);
                             else if (a == "clock") SetClock(say);
                             else if (a == "keys") AllowKeys(say);
+                            else if (a == "wake") Waking.SwitchOn(say);
                             else if (a == "restart") Restart(say);
                             else if (a == "allow") { Allow(say); SendOptions(w); }
                             else if (a == "read") SendOptions(w);

@@ -23,7 +23,7 @@ namespace SoniTroubleshooter
 $refs = 'System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.ServiceProcess.dll', 'Microsoft.CSharp.dll' | ForEach-Object { "/r:$_" }
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /optimize+ /platform:anycpu /warn:3 `
   "/win32icon:$icon" "/win32manifest:$PSScriptRoot\app.manifest" "/out:$Out\SoniDesktopTroubleshooter.exe" `
-  $refs "$PSScriptRoot\Checks.cs" "$PSScriptRoot\Repair.cs" "$PSScriptRoot\Window.cs" $made
+  $refs "$PSScriptRoot\Checks.cs" "$PSScriptRoot\Repair.cs" "$PSScriptRoot\Waking.cs" "$PSScriptRoot\Window.cs" $made
 $code = $LASTEXITCODE
 Remove-Item $made
 if ($code -ne 0) { throw "The compiler stopped with $code" }

@@ -159,7 +159,7 @@ namespace SoniTroubleshooter
         const string Connection = "Connection", Computer = "The app on this computer", Rights = "Permissions";
         public readonly List<Finding> List = new List<Finding>();
         readonly Finding internet, server, relay, signIn, online, clock;
-        readonly Finding files, blocked, newest, service, sleep;
+        readonly Finding files, blocked, newest, service, sleep, wake;
         readonly Finding smart, firewall, keys, rights, shell;
         public string ComputerId;
         public Newest Latest;
@@ -177,7 +177,7 @@ namespace SoniTroubleshooter
             internet = Add(Connection, "Internet"); server = Add(Connection, "Soni server"); relay = Add(Connection, "Relay for difficult networks");
             signIn = Add(Connection, "Sign-in service"); online = Add(Connection, "This computer is online"); clock = Add(Connection, "Clock");
             files = Add(Computer, "App files"); blocked = Add(Computer, "Blocked by Windows"); newest = Add(Computer, "Newest version");
-            service = Add(Computer, "Background service"); sleep = Add(Computer, "Sleep");
+            service = Add(Computer, "Background service"); sleep = Add(Computer, "Sleep"); wake = Add(Computer, "Ready to wake");
             smart = Add(Rights, "Smart App Control"); firewall = Add(Rights, "Windows Firewall"); keys = Add(Rights, "Ctrl + Alt + Del");
             rights = Add(Rights, "What a helper may do"); shell = Add(Rights, "PowerShell");
         }
@@ -190,7 +190,7 @@ namespace SoniTroubleshooter
             foreach (Finding f in List) f.Set(State.Busy, "Checking...");
             Tell();
             List<Thread> all = new List<Thread>();
-            foreach (Action check in new Action[] { Network, AppFiles, SmartControl, Blocks, Service, Firewall, Keys, Shell, Sleep, Allowed })
+            foreach (Action check in new Action[] { Network, AppFiles, SmartControl, Blocks, Service, Firewall, Keys, Shell, Sleep, delegate { Waking.Look(wake); }, Allowed })
             {
                 Action one = check;
                 Thread t = new Thread(delegate() { try { one(); } catch (Exception e) { Trace.WriteLine(e); } Tell(); });
