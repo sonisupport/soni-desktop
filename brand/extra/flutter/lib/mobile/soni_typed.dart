@@ -22,6 +22,10 @@ class SoniTyped {
   /// digits 1. They are never sent.
   static const filler = 1024;
 
+  /// What stands in the field at the start. The line break keeps the digits apart from the first
+  /// word, else the keyboard takes both for one word and corrects nothing.
+  static final start = '${'1' * filler}\n';
+
   factory SoniTyped.between(String before, String now) {
     if (before.startsWith('1') && now.isNotEmpty && !now.startsWith('1')) {
       return SoniTyped(0, now); // Something was pasted over the whole field.
@@ -49,8 +53,8 @@ class SoniTyped {
     return SoniTyped(max(1, before.substring(first).runes.length), '');
   }
 
-  /// Too little filler is left: the field has to start afresh.
-  static bool isUsedUp(String field) => _filler(field) < filler ~/ 2;
+  /// The start of the field is no longer whole: it has to begin afresh.
+  static bool isUsedUp(String field) => !field.startsWith(start);
 
   static int _filler(String field) {
     final most = min(field.length, filler);
@@ -63,6 +67,13 @@ class SoniTyped {
 
   static bool _isFirstHalf(int unit) => unit >= 0xD800 && unit < 0xDC00;
 }
+
+/// The field was just emptied, but the keyboard did not know it yet: the new text goes on from the
+/// old one.
+bool soniStillOld(String old, String now) =>
+    now.length > old.length &&
+    now.startsWith(old) &&
+    (old.length > SoniTyped.start.length || !now.startsWith(SoniTyped.start));
 
 /// A phone's keyboard can hand over a word together with the Enter key behind it. Returns the word,
 /// or null when that is not the case (several lines are a pasted text).

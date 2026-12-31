@@ -152,6 +152,15 @@ namespace SoniTroubleshooter
             FileVersionInfo v = FileVersionInfo.GetVersionInfo(Program);
             return v.FileMajorPart + "." + v.FileMinorPart + "." + v.FileBuildPart == n.Version;
         }
+
+        /// The first computers try a version before everyone gets it: they are ahead of the newest one.
+        public static string Ahead(Newest n)
+        {
+            if (!Installed) return null;
+            FileVersionInfo v = FileVersionInfo.GetVersionInfo(Program);
+            Version here = new Version(v.FileMajorPart, v.FileMinorPart, v.FileBuildPart), there;
+            return System.Version.TryParse(n.Version ?? "", out there) && here > there ? here.ToString() : null;
+        }
     }
 
     public class Checker
@@ -285,8 +294,8 @@ namespace SoniTroubleshooter
         static string Span(double seconds)
         {
             if (seconds < 120) return (int)seconds + " seconds";
-            if (seconds < 7200) return (int)(seconds / 60) + " minutes";
-            return seconds < 172800 ? (int)(seconds / 3600) + " hours" : (int)(seconds / 86400) + " days";
+            if (seconds < 7200) return Math.Round(seconds / 60) + " minutes";
+            return seconds < 172800 ? Math.Round(seconds / 3600) + " hours" : Math.Round(seconds / 86400) + " days";
         }
 
         /// Asks the server whether it sees this computer. It does not sign anything on.
@@ -353,7 +362,9 @@ namespace SoniTroubleshooter
             catch (Exception e) { Trace.WriteLine(e); newest.Set(State.Info, "The newest version could not be looked up."); return; }
             if (!App.Installed) { newest.Set(State.Bad, "Soni Desktop is not installed here.", "install", "Install"); return; }
             string name = Latest.Version + (Latest.Date == null ? "" : ", " + Latest.Date);
-            if (App.Has(Latest)) newest.Set(State.Good, "Up to date (" + name + ")");
+            string ahead = App.Ahead(Latest);
+            if (ahead != null) newest.Set(State.Good, "This computer already has " + ahead + ", the version that comes next.");
+            else if (App.Has(Latest)) newest.Set(State.Good, "Up to date (" + name + ")");
             else newest.Set(State.Warn, "A newer build is ready (" + name + ").", "install", "Update");
         }
 

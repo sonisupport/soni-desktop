@@ -122,6 +122,10 @@ namespace SoniTroubleshooter
             using (RegistryKey k = Driver(card, false)) { string v = k == null ? null : k.GetValue(Switches[0]) as string; return v != null && v.Trim() == "0"; }
         }
 
+        /// The driver reads its settings only when it starts. This mark is not kept on the disk: it is gone after the next restart, just like the reason for it.
+        const string Mark = @"SOFTWARE\SoniDesktopTroubleshooter\WakeAfterRestart";
+        static bool Marked { get { using (RegistryKey hive = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64)) using (RegistryKey k = hive.OpenSubKey(Mark)) return k != null; } }
+
         static string Like(List<string> names, NetworkInterface card) { return names == null ? null : names.Find(delegate(string s) { return Plain(s) == Plain(card.Description); }); }
 
         public static void Look(Finding f)
@@ -137,6 +141,7 @@ namespace SoniTroubleshooter
                 else f.Set(State.Info, "Not yet. Windows does not let the network card wake this computer.", "wake", "Switch on");
             }
             else if (Deaf(card)) f.Set(State.Info, "Not yet. The network card does not listen for the signal.", "wake", "Switch on");
+            else if (Marked) f.Set(State.Warn, "Almost ready. Restart this computer once, then it hears the signal.");
             else f.Set(State.Good, "Windows is ready. The switch in the start-up settings (BIOS) cannot be seen from here." + (FastStart ? " Let this computer sleep: after \"Shut down\" it may not hear the signal." : ""));
         }
 
@@ -154,6 +159,9 @@ namespace SoniTroubleshooter
                     string v = k.GetValue(s) as string;
                     if (v != null && v.Trim() == "0") { k.SetValue(s, "1", RegistryValueKind.String); later = true; }
                 }
+            if (later)
+                using (RegistryKey hive = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+                using (hive.CreateSubKey(Mark, RegistryKeyPermissionCheck.Default, RegistryOptions.Volatile)) { }
             if (r != 0) say("Windows does not let this network card wake the computer.");
             else say(later ? "Done. Restart this computer once, then it hears the signal." : "Done. A signal can wake this computer from sleep.");
         }

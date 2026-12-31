@@ -95,6 +95,7 @@ pub fn tell(check_in: &mut Value) {
     if let Some(state) = crate::soni_wake::news() {
         check_in["wake"] = state;
     }
+    check_in["let"] = crate::soni_help::told();
 }
 
 /// Reads the console's answer to a check-in.
@@ -102,6 +103,7 @@ pub fn hear(answer: &mut HashMap<&str, Value>) {
     desk().heard();
     crate::soni_health::hear(answer.remove("health").as_ref());
     crate::soni_wake::hear(answer.remove("wake").as_ref());
+    crate::soni_help::hear(answer.remove("help").as_ref());
     let orders = answer.remove("orders").unwrap_or_default();
     for order in serde_json::from_value::<Vec<Order>>(orders).unwrap_or_default() {
         if desk().is_new(order.n) {
@@ -112,7 +114,7 @@ pub fn hear(answer: &mut HashMap<&str, Value>) {
 
 /// True while the console waits for something, so the next check-in should not take a while.
 pub fn hurry() -> bool {
-    !desk().answers.is_empty() || crate::soni_health::looked_at()
+    !desk().answers.is_empty() || crate::soni_health::looked_at() || crate::soni_help::hurry()
 }
 
 fn follow(order: Order) {
