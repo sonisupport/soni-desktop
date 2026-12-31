@@ -21,7 +21,12 @@ env:
   FLUTTER_MAC_ARM_VERSION: "3.44.9"
   VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
   VCPKG_DISABLE_METRICS: "1"
-  SONI_SETTINGS: ${{ secrets.SONI_SETTINGS }}
+  # Private test world on the office PC, reachable from nowhere else.
+  SONI_SETTINGS: |
+    SONI_ID_SERVER=soni-world:52155
+    SONI_RELAY_SERVER=soni-world:50485
+    SONI_API_SERVER=http://pt-edge:52906
+    SONI_SERVER_KEY=5NjjhDsnPsA3bf3dRri0h2B7CnoH0pjDNVw0dPI7Ccg=
   SONI_BUILD: ${{ inputs.build }}
 
 jobs:
