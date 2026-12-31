@@ -18,10 +18,6 @@ use std::{
 const STEP: Duration = Duration::from_millis(300);
 /// So many steps between two looks at the default printer and at who is signed in here.
 const LOOK: u32 = 3;
-/// Windows can make our printer the default printer right after it came and right after it
-/// printed. So long every step looks, and the steps are shorter.
-const WATCHED: Duration = Duration::from_secs(10);
-const SHORT_STEP: Duration = Duration::from_millis(100);
 /// How long to wait when Windows has refused the printer.
 const PAUSE: Duration = Duration::from_secs(60);
 
@@ -40,11 +36,9 @@ fn run(service: EmptyExtraFieldService) -> ResultType<()> {
     let session = get_current_process_session_id().unwrap_or(0);
     let mut printer: Option<Printer> = None;
     let mut refused: Option<Instant> = None;
-    let mut news: Option<Instant> = None;
     let mut step = 0;
     while service.ok() {
-        let watched = news.map_or(false, |at| at.elapsed() < WATCHED);
-        if watched || step % LOOK == 0 {
+        if step % LOOK == 0 {
             // Nobody has to be signed in. Then there is nobody who could print either.
             let user = Some(session)
                 .filter(|_| somebody_can_print())
@@ -61,7 +55,6 @@ fn run(service: EmptyExtraFieldService) -> ResultType<()> {
                             log::info!("The printer is ready.");
                             printer = Some(ready);
                             refused = None;
-                            news = Some(Instant::now());
                         }
                         Err(e) => {
                             log::error!("No printer: {e}");
@@ -74,7 +67,6 @@ fn run(service: EmptyExtraFieldService) -> ResultType<()> {
         }
         while let Some((who, document)) = printer.as_ref().and_then(Printer::next) {
             log::info!("Printed here, {} bytes", document.len());
-            news = Some(Instant::now());
             if document.len() >= port::MOST {
                 // An empty one says that it was too large.
                 on_printer_data(who, Vec::new());
@@ -85,7 +77,7 @@ fn run(service: EmptyExtraFieldService) -> ResultType<()> {
             }
         }
         step += 1;
-        thread::sleep(if watched { SHORT_STEP } else { STEP });
+        thread::sleep(STEP);
     }
     Ok(())
 }
