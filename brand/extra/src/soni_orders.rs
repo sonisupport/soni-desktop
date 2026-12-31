@@ -7,6 +7,9 @@
 #[cfg(windows)]
 use hbb_common::{bail, log, ResultType};
 
+/// The other way round: the helped computer says with this word who is signed in there now.
+pub const PERSON: &str = "person ";
+
 #[cfg(windows)]
 pub fn follow(order: &str) -> ResultType<()> {
     use windows::Win32::System::RemoteDesktop::{WTSDisconnectSession, WTSLogoffSession};
