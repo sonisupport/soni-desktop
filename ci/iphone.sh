@@ -26,6 +26,8 @@ IFS=. read -r a b c <<< "$version"; code=$(( a * 10000 + b * 100 + c ))
 say "libraries are ready"
 cargo build --locked --release --features flutter,hwcodec --target aarch64-apple-ios --lib
 say "the program is ready"
+# The bridge tool writes this file for the Mac. The iPhone's project wants the same one.
+[ -f flutter/ios/Runner/bridge_generated.h ] || cp flutter/macos/Runner/bridge_generated.h flutter/ios/Runner/
 cd flutter
 flutter pub get --enforce-lockfile
 flutter build ipa --release --no-codesign --build-name "$version" --build-number "$code"

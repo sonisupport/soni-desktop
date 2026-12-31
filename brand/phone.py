@@ -55,6 +55,49 @@ CUTS = (
     (ACTIVITY, '                "on_voice_call_started" -> {\n', '                else -> {\n                    result.error("-1", "No such method", null)', ''),
     (ACTIVITY, '\n    private fun onVoiceCallStarted() {\n', '', '}\n'),
     (ANDROID + 'res/values/strings.xml', '    <string name="accessibility_service_description">', '</resources>', ''),
+    # Films are made by the rules in the console, not by hand on a phone.
+    ('flutter/lib/common/widgets/toolbar.dart',
+     '  // record\n  if (!(isDesktop || isWeb) &&\n', '  // to-do:\n  // 1. Web desktop\n', ''),
+    # The base program takes a word that the phone's keyboard corrects for new letters.
+    ('flutter/lib/mobile/pages/remote_page.dart',
+     '  void _handleNonIOSSoftKeyboardInput(String newValue) {\n', '  // handle mobile virtual keyboard\n',
+     '  void _handleNonIOSSoftKeyboardInput(String newValue) {\n'
+     '    final typed = SoniTyped.between(_value, newValue);\n'
+     '    _value = newValue;\n'
+     '    for (var i = 0; i < typed.back; i++) {\n'
+     "      inputModel.inputKey('VK_BACK');\n"
+     '    }\n'
+     '    _type(typed.text);\n'
+     '  }\n\n'
+     '  // Several letters go over as a text. In a text the Enter key does not count, so it goes alone.\n'
+     '  void _type(String text) {\n'
+     '    final word = soniBeforeEnter(text) ?? text;\n'
+     '    if (word.length > 1) {\n'
+     '      bind.sessionInputString(sessionId: sessionId, value: word);\n'
+     '    } else if (word.isNotEmpty) {\n'
+     '      inputChar(word);\n'
+     '    }\n'
+     "    if (word.length < text.length) inputChar('\\n');\n"
+     '  }\n\n'
+     '  // Letters for another place on the computer begin with an empty field. Else the keyboard\n'
+     '  // would still correct the word at the old place.\n'
+     "  var _emptied = '';\n"
+     '  var _emptiedAt = DateTime(0);\n\n'
+     '  void _emptyField() {\n'
+     '    if (!mounted || _value == initText) return;\n'
+     '    _emptied = _value;\n'
+     '    _emptiedAt = DateTime.now();\n'
+     '    _value = initText;\n'
+     '    _textController.value = TextEditingValue(\n'
+     '        text: initText,\n'
+     '        selection: TextSelection.collapsed(offset: initText.length));\n'
+     '  }\n\n'
+     '  // The keyboard did not know yet that the field is empty.\n'
+     '  bool _isLate(String newValue) =>\n'
+     '      newValue.length > _emptied.length &&\n'
+     '      _emptied.length > initText.length &&\n'
+     '      newValue.startsWith(_emptied) &&\n'
+     '      DateTime.now().difference(_emptiedAt) < const Duration(milliseconds: 300);\n\n'),
     (ANDROID + 'res/values/styles.xml', '    <style name="Transparent"', '</resources>', ''),
 )
 
@@ -102,10 +145,152 @@ def changes(name):
 
         # Typing during a visit counts as use, else the lock would come in the middle of it.
         ('flutter/lib/mobile/pages/remote_page.dart',
-         "import '../widgets/dialog.dart';\n", "import '../soni_used.dart';\nimport '../widgets/dialog.dart';\n", 1),
+         "import '../widgets/dialog.dart';\n",
+         "import '../soni_typed.dart';\nimport '../soni_used.dart';\nimport '../widgets/dialog.dart';\n", 1),
         ('flutter/lib/mobile/pages/remote_page.dart',
-         '  void handleSoftKeyboardInput(String newValue) {\n',
-         '  void handleSoftKeyboardInput(String newValue) {\n    soniUsed();\n', 1),
+         '  void handleSoftKeyboardInput(String newValue) {\n'
+         '    if (!inputModel.keyboardInputAllowed) {\n'
+         '      return;\n'
+         '    }\n'
+         '    if (isIOS) {\n'
+         '      _handleIOSSoftKeyboardInput(newValue);\n'
+         '    } else {\n'
+         '      _handleNonIOSSoftKeyboardInput(newValue);\n'
+         '    }\n'
+         '  }\n',
+         '  void handleSoftKeyboardInput(String newValue) {\n'
+         '    soniUsed();\n'
+         '    if (!inputModel.keyboardInputAllowed) {\n'
+         '      return;\n'
+         '    }\n'
+         '    final late = _isLate(newValue);\n'
+         '    if (late) _value = _emptied;\n'
+         '    if (isIOS) {\n'
+         '      _handleIOSSoftKeyboardInput(newValue);\n'
+         '    } else {\n'
+         '      _handleNonIOSSoftKeyboardInput(newValue);\n'
+         '    }\n'
+         '    final shortcut = inputModel.ctrl || inputModel.alt || inputModel.command;\n'
+         '    if (late || shortcut || SoniTyped.isUsedUp(_value)) _emptyField();\n'
+         '  }\n', 1),
+        ('flutter/lib/mobile/pages/remote_page.dart',
+         '    if (newStr.length > 1) {\n'
+         '      bind.sessionInputString(sessionId: sessionId, value: newStr);\n'
+         '    } else {\n'
+         '      inputChar(newStr);\n'
+         '    }\n', '    _type(newStr);\n', 1),
+        ('flutter/lib/mobile/pages/remote_page.dart',
+         '    WidgetsBinding.instance.addObserver(this);\n',
+         '    WidgetsBinding.instance.addObserver(this);\n    soniNewPlace = _emptyField;\n', 1),
+        ('flutter/lib/mobile/pages/remote_page.dart',
+         '    WidgetsBinding.instance.removeObserver(this);\n',
+         '    WidgetsBinding.instance.removeObserver(this);\n'
+         '    if (soniNewPlace == _emptyField) soniNewPlace = null;\n', 1),
+        ('flutter/lib/models/input_model.dart',
+         "import 'input_modifier_utils.dart';\n",
+         "import '../mobile/soni_typed.dart';\nimport 'input_modifier_utils.dart';\n", 1),
+        ('flutter/lib/models/input_model.dart',
+         '  void inputKey(String name, {bool? down, bool? press}) {\n'
+         '    if (!keyboardPerm) return;\n'
+         '    if (isViewCamera) return;\n',
+         '  void inputKey(String name, {bool? down, bool? press}) {\n'
+         '    if (!keyboardPerm) return;\n'
+         '    if (isViewCamera) return;\n'
+         '    if (soniMoves(name)) soniNewPlace?.call();\n', 1),
+        ('flutter/lib/models/input_model.dart',
+         '  Future<void> sendMouse(String type, MouseButtons button) async {\n'
+         '    if (!keyboardPerm) return;\n'
+         '    if (isViewCamera) return;\n',
+         '  Future<void> sendMouse(String type, MouseButtons button) async {\n'
+         '    if (!keyboardPerm) return;\n'
+         '    if (isViewCamera) return;\n'
+         "    if (type == 'down') soniNewPlace?.call();\n", 1),
+        ('flutter/lib/models/input_modifier_utils.dart',
+         "import 'package:flutter/widgets.dart';\n",
+         "import 'package:flutter/widgets.dart';\n\nimport '../mobile/soni_typed.dart';\n", 1),
+        ('flutter/lib/models/input_modifier_utils.dart',
+         "  if (isMobileOrWebMobile && result == '\\n') {\n    result = '\\r';\n  }\n",
+         '  if (isMobileOrWebMobile) {\n    result = soniEnter(result);\n  }\n', 1),
+        ('flutter/lib/mobile/pages/terminal_page.dart',
+         '      final bottomInset = MediaQuery.of(context).viewInsets.bottom;\n      setState(() {\n',
+         '      if (!mounted) return;\n'
+         '      // The page around this one takes the room of the keyboard away, so the window is asked.\n'
+         '      final view = View.of(context);\n'
+         '      final bottomInset = view.viewInsets.bottom / view.devicePixelRatio;\n      setState(() {\n', 1),
+        (ACTIVITY, 'import android.view.KeyEvent\n',
+         'import android.view.KeyEvent\nimport android.view.WindowInsets\n', 1),
+        (ACTIVITY, '                        window.addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)\n'
+         '                    }\n                    result.success(true)\n',
+         '                        // After the phone was turned, the flag alone does not close the keyboard.\n'
+         '                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {\n'
+         '                            window.insetsController?.hide(WindowInsets.Type.ime())\n'
+         '                        }\n'
+         '                        window.addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)\n'
+         '                    }\n                    result.success(true)\n', 1),
+
+        # Fingers work as on every other page: a tap is a click at that place. The first visit begins with
+        # the page that shows it.
+        ('flutter/lib/models/model.dart',
+         "        _touchMode = optSession != '';\n", "        _touchMode = optSession != '' || isMobile;\n", 1),
+        ('flutter/lib/mobile/pages/remote_page.dart',
+         '      if (mounted) {\n        toolbarControls(context, widget.id, gFFI);\n',
+         '      if (mounted) {\n'
+         "        if (bind.mainGetLocalOption(key: 'soni-fingers').isEmpty) {\n"
+         "          bind.mainSetLocalOption(key: 'soni-fingers', value: 'Y');\n"
+         '          setState(() => _showGestureHelp = true);\n'
+         '        }\n'
+         '        toolbarControls(context, widget.id, gFFI);\n', 1),
+
+        # Turning the phone while the keyboard is open: the place of the picture from before does not fit any more.
+        ('flutter/lib/models/model.dart',
+         '  void saveMobileOffsetBeforeSoftKeyboard() {\n'
+         '    _timerMobileRestoreCanvasOffset?.cancel();\n',
+         '  var _turnedAt = DateTime(0);\n'
+         '  var _savedAt = DateTime(0);\n\n'
+         '  void phoneTurned() => _turnedAt = DateTime.now();\n\n'
+         '  void _fitAfterKeyboard(int tries) {\n'
+         '    _timerMobileRestoreCanvasOffset = Timer(const Duration(milliseconds: 100), () {\n'
+         '      final keyboard = MediaQueryData.fromView(ui.window).viewInsets.bottom;\n'
+         '      if (keyboard > 0 && tries > 1) return _fitAfterKeyboard(tries - 1);\n'
+         '      _lastViewStyle = ViewStyle.defaultViewStyle();\n'
+         '      updateViewStyle();\n'
+         '    });\n'
+         '  }\n\n'
+         '  void saveMobileOffsetBeforeSoftKeyboard() {\n'
+         '    _savedAt = DateTime.now();\n'
+         '    _timerMobileRestoreCanvasOffset?.cancel();\n', 1),
+        ('flutter/lib/models/model.dart',
+         '    if (targetOffset == null || targetScale == null) {\n      return;\n    }\n',
+         '    if (targetOffset == null || targetScale == null) {\n      return;\n    }\n'
+         '    if (_turnedAt.isAfter(_savedAt.subtract(const Duration(seconds: 1)))) {\n'
+         '      _offsetBeforeMobileSoftKeyboard = null;\n'
+         '      _scaleBeforeMobileSoftKeyboard = null;\n'
+         '      _fitAfterKeyboard(10);\n'
+         '      return;\n'
+         '    }\n', 1),
+        ('flutter/lib/mobile/pages/remote_page.dart',
+         '                              if (_currentOrientation != orientation) {\n',
+         '                              if (_currentOrientation != orientation) {\n'
+         '                                if (_currentOrientation != null) {\n'
+         '                                  gFFI.canvasModel.phoneTurned();\n'
+         '                                }\n', 1),
+        ('flutter/lib/mobile/pages/remote_page.dart',
+         '  var _more = true;\n',
+         '  // Sideways there is little room for the picture, so the second row comes on request there.\n'
+         '  bool? _moreChosen;\n'
+         '  bool get _more =>\n'
+         '      _moreChosen ??\n'
+         '      MediaQuery.of(context).orientation == Orientation.portrait;\n'
+         '  set _more(bool on) => _moreChosen = on;\n', 1),
+
+        # Plain words.
+        ('flutter/lib/common/widgets/toolbar.dart',
+         "        child: Text(translate('Reset canvas')),\n", "        child: const Text('Fit the picture again'),\n", 1),
+        ('flutter/lib/mobile/pages/file_manager_page.dart',
+         'labels: [translate("Local"), translate("Remote")],', "labels: const ['Phone', 'Computer'],", 1),
+        ('flutter/lib/mobile/pages/file_manager_page.dart',
+         '${selectedItems!.isLocal ? translate("Local") : translate("Remote")}',
+         "${selectedItems!.isLocal ? 'Phone' : 'Computer'}", 1),
         ('flutter/lib/models/terminal_model.dart',
          "import 'input_modifier_utils.dart';\n",
          "import '../mobile/soni_used.dart';\nimport 'input_modifier_utils.dart';\n", 1),
@@ -118,7 +303,32 @@ def changes(name):
          '  static const Color accent80 = Color(0xAA0071FF);\n'
          '  static const Color soniRed = Color(0xFFA80C0C);\n'
          '  static const Color soniRed80 = Color(0xAAA80C0C);\n'
-         '  static const Color soniRedOnDark = Color(0xFFFF8A80);\n', 1),
+         '  static const Color soniRedOnDark = Color(0xFFFF8A80);\n'
+         '  static Color get soniAccent =>\n'
+         '      !isMobile ? accent : (Get.isDarkMode ? soniRedOnDark : soniRed);\n', 1),
+        ('flutter/lib/common.dart',
+         'style: const TextStyle(\n                                          color: MyTheme.accent)',
+         'style: TextStyle(\n                                          color: MyTheme.soniAccent)', 1),
+        ('flutter/lib/common.dart',
+         'style: TextStyle(color: MyTheme.accent)', 'style: TextStyle(color: MyTheme.soniAccent)', 1),
+        ('flutter/lib/common/widgets/dialog.dart',
+         'color: MyTheme.accent),', 'color: MyTheme.soniAccent),', 5),
+        ('flutter/lib/common/widgets/toolbar.dart',
+         'isMobile ? MyTheme.accent : null', 'isMobile ? MyTheme.soniAccent : null', 1),
+        ('flutter/lib/common/widgets/chat_page.dart',
+         '                          color: MyTheme.accent)\n', '                          color: MyTheme.soniAccent)\n', 1),
+        ('flutter/lib/common/widgets/chat_page.dart',
+         '                        color: MyTheme.accent,\n', '                        color: MyTheme.soniAccent,\n', 1),
+        ('flutter/lib/common/widgets/chat_page.dart',
+         '                              isOwnMessage ? MyTheme.accent : Colors.blueGrey,\n',
+         '                              isOwnMessage\n'
+         '                                  ? (isMobile ? MyTheme.soniRed : MyTheme.accent)\n'
+         '                                  : Colors.blueGrey,\n', 1),
+        ('flutter/lib/mobile/pages/file_manager_page.dart',
+         'activeBgColor: [MyTheme.idColor],', 'activeBgColor: [MyTheme.soniRed],', 1),
+        ('flutter/lib/mobile/pages/file_manager_page.dart',
+         'color: MyTheme.accent50,', 'color: MyTheme.soniAccent.withOpacity(0.2),', 1),
+        ('flutter/lib/mobile/pages/terminal_page.dart', '? Colors.blue\n', '? MyTheme.soniRed\n', 1),
         ('flutter/lib/common.dart',
          '        primary: Colors.blue, secondary: accent, background: grayBg),\n',
          '        primary: isMobile ? soniRed : Colors.blue,\n'

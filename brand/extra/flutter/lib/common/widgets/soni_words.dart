@@ -1,5 +1,7 @@
 // Names for the remote command line, and plain words for messages.
 // Added by Soni Interiors, December 2026. GNU AGPL v3, see the file LICENCE.
+import 'dart:io';
+
 import 'package:flutter_hbb/consts.dart';
 
 const String kAnyShell = 'PowerShell / Terminal';
@@ -52,6 +54,7 @@ final _technical = RegExp(
 /// "Connection reset by peer (os error 104)". This gives the same reason in
 /// plain words. Every other text comes back as it was.
 String plainReason(String text) {
+  final here = Platform.isAndroid || Platform.isIOS ? 'this phone' : 'this computer';
   if (!_technical.hasMatch(text)) return text;
   bool has(String marks) => RegExp(marks, caseSensitive: false).hasMatch(text);
 
@@ -69,12 +72,12 @@ String plainReason(String text) {
   final other = server ? 'The Soni Desktop server' : 'The other computer';
   if (has(r'certificate|CERT_')) {
     return 'The secure connection to the Soni Desktop server could not be '
-        'checked. Check the date and time of this computer.';
+        'checked. Check the date and time of $here.';
   }
   if (has(r'look ?up|no such host|name resolution|nodename nor servname|'
       r'failed to resolve|(error|errno =) 1100[1-4]\b')) {
     return 'The address of the Soni Desktop server was not found. Check the '
-        'internet connection of this computer.';
+        'internet connection of $here.';
   }
   if (has(r'network is unreachable|no route to host|(host|network) is down|'
       r'assign requested address|unreachable (host|network)|'
@@ -82,7 +85,7 @@ String plainReason(String text) {
       r'(error|errno =) 100(49|50|51|64|65)\b')) {
     return server
         ? 'There is no way to the Soni Desktop server. Check the internet '
-            'connection of this computer.'
+            'connection of $here.'
         : 'There is no way to the other computer. Check the internet '
             'connection of both computers.';
   }
@@ -102,7 +105,7 @@ String plainReason(String text) {
   }
   if (has(r'error sending request|error trying to connect')) {
     return 'The Soni Desktop server did not answer. Check the internet '
-        'connection of this computer.';
+        'connection of $here.';
   }
   if (has(r'WebRTC|handshake|signature|key exchange|secure tcp')) {
     return 'The secure connection could not be made. Try again. If it stays '
