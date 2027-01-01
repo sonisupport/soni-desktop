@@ -1282,7 +1282,8 @@ mod work {
             if in_place {
                 covered = None;
             }
-            if !is_new && covered.is_none() {
+            // With the switch in the console off nothing tells when the lock is over.
+            if !ALLOWED.load(Ordering::Relaxed) || (!is_new && covered.is_none()) {
                 came.clear();
             }
         }
