@@ -2325,17 +2325,47 @@ mod soni_windows;
     (lock.x, lock.y)
 }
 
-/// The visitor who used the mouse here last, how long ago a visitor did anything, and where the
-/// pointer went.
+/// The visitor who did something here last. LATEST_PEER_INPUT_CURSOR knows only who moved the
+/// pointer, not who clicked or typed.
+#[cfg(windows)]
+static SONI_LAST_VISITOR: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+#[cfg(windows)]
+pub fn soni_visitor_did(conn: i32) {
+    SONI_LAST_VISITOR.store(conn, Ordering::SeqCst);
+}
+
+/// The visitor who did something here last, how long ago that was, and where the pointer went.
 #[cfg(windows)]
 pub fn soni_last_visitor() -> Option<(i32, Duration, (i32, i32))> {
-    let last = *LATEST_PEER_INPUT_CURSOR.lock().unwrap();
+    let conn = SONI_LAST_VISITOR.load(Ordering::SeqCst);
+    let pointer = *LATEST_PEER_INPUT_CURSOR.lock().unwrap();
     let at = CLICK_TIME
         .load(Ordering::SeqCst)
         .max(MOUSE_MOVE_TIME.load(Ordering::SeqCst));
     let since = Duration::from_millis((get_time() - at).max(0) as _);
-    (last.conn != 0).then_some((last.conn, since, (last.x, last.y)))
+    (conn != 0).then_some((conn, since, (pointer.x, pointer.y)))
 }
+""", 1),
+        # With the mouse, with the finger, with the keyboard.
+        (conn, """                        if is_left_up(&me) {
+""", """                        #[cfg(windows)]
+                        soni_visitor_did(self.inner.id());
+                        if is_left_up(&me) {
+""", 1),
+        (conn, """                        self.input_pointer(pde, self.inner.id());
+""", """                        #[cfg(windows)]
+                        soni_visitor_did(self.inner.id());
+                        self.input_pointer(pde, self.inner.id());
+""", 1),
+        (conn, """                        MOUSE_MOVE_TIME.store(get_time(), Ordering::SeqCst);
+
+                        let key = match me.mode.enum_value() {
+""", """                        MOUSE_MOVE_TIME.store(get_time(), Ordering::SeqCst);
+                        #[cfg(windows)]
+                        soni_visitor_did(self.inner.id());
+
+                        let key = match me.mode.enum_value() {
 """, 1),
         (conn, """                    conn.tell_drawing(&mut drawing).await;
 """, """                    conn.tell_drawing(&mut drawing).await;
