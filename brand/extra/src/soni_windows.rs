@@ -205,6 +205,52 @@ fn wanted(window: &Area, on_view: &[Area], pointer: (i32, i32)) -> Option<Area> 
     used.or_else(|| on_view.first()).copied()
 }
 
+/// Windows shows its sign-in on the main screen only, all others stay black. So whoever looks at
+/// one of those is taken to the main screen, and back again when it is over.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, Default)]
+struct Locked {
+    since: Option<Instant>,
+    /// The screens on view before.
+    before: Vec<usize>,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Locked {
+    /// An app may choose its screens a moment after the visit begins. Later on, whoever goes to
+    /// another screen wants to.
+    const BEGINS: Duration = Duration::from_secs(10);
+
+    /// The screens where new windows belong, and the one to take the visitor to.
+    fn look(
+        &mut self,
+        asks: bool,
+        on_view: Vec<usize>,
+        main: usize,
+        now: Instant,
+    ) -> (Vec<usize>, Option<usize>) {
+        let only_main = on_view == [main];
+        if !asks {
+            self.since = None;
+            let before = std::mem::take(&mut self.before);
+            return match before.first().copied() {
+                Some(first) if only_main => (before, Some(first)),
+                _ => (on_view, None),
+            };
+        }
+        let since = *self.since.get_or_insert(now);
+        if !self.before.is_empty() {
+            let went_elsewhere = !only_main;
+            return (if went_elsewhere { on_view } else { self.before.clone() }, None);
+        }
+        if on_view.contains(&main) || now.duration_since(since) > Self::BEGINS {
+            return (on_view, None);
+        }
+        self.before = on_view.clone();
+        (on_view, Some(main))
+    }
+}
+
 /// The place that a window is to have, whatever size it takes there.
 #[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Clone, Copy, Debug)]
@@ -430,10 +476,20 @@ mod work {
         to: Area,
     }
 
-    /// The screens on view, for each visit that may use mouse and keyboard.
-    static VISITS: Mutex<Vec<(i32, Vec<Area>)>> = Mutex::new(Vec::new());
+    /// A visit that may use mouse and keyboard.
+    struct Visit {
+        id: i32,
+        on_view: Vec<Area>,
+        /// Where new windows belong. Not the same while Windows shows its sign-in.
+        for_new: Vec<Area>,
+        locked: Locked,
+    }
+
+    static VISITS: Mutex<Vec<Visit>> = Mutex::new(Vec::new());
     /// The switch in the console. An older console does not have it.
     static ALLOWED: AtomicBool = AtomicBool::new(true);
+    /// The window of the sign-in is open, or that of the choices after Ctrl+Alt+Del.
+    static SIGN_IN: AtomicBool = AtomicBool::new(false);
     static WATCHING: AtomicBool = AtomicBool::new(false);
     /// Where the windows were that a press brought over, those in front first.
     static MOVED: Mutex<Vec<Before>> = Mutex::new(Vec::new());
@@ -450,18 +506,31 @@ mod work {
         ALLOWED.store(yes, Ordering::Relaxed);
     }
 
-    /// Notes which screens this visit has on view. None: it is over, or only watches.
-    pub fn on_view(visit: i32, screens: Vec<Area>) {
+    /// Notes which of all screens this visit has on view. None: it is over, or only watches. Tells
+    /// the screen to take the visitor to, if any.
+    pub fn on_view(id: i32, numbers: Vec<usize>, all: &[Area]) -> Option<usize> {
+        let asks = ALLOWED.load(Ordering::Relaxed)
+            && (SIGN_IN.load(Ordering::Relaxed) || crate::platform::is_logon_screen());
+        let areas = |numbers: &[usize]| -> Vec<Area> {
+            numbers.iter().filter_map(|number| all.get(*number).copied()).collect()
+        };
         let mut visits = VISITS.lock().unwrap();
-        visits.retain(|(id, _)| *id != visit);
-        if screens.is_empty() {
-            return;
+        let known = visits.iter().position(|visit| visit.id == id).map(|at| visits.remove(at));
+        let on_view = areas(&numbers);
+        if on_view.is_empty() {
+            return None;
         }
-        visits.push((visit, screens));
+        let mut locked = known.map(|visit| visit.locked).unwrap_or_default();
+        let (for_new, go) = match all.iter().position(|screen| (screen.left, screen.top) == (0, 0)) {
+            Some(main) => locked.look(asks, numbers, main, Instant::now()),
+            None => (numbers, None),
+        };
+        visits.push(Visit { id, on_view, for_new: areas(&for_new), locked });
         // Decided under the same lock as the end of the watch, so none gets lost.
         if !WATCHING.swap(true, Ordering::SeqCst) {
             std::thread::spawn(watch);
         }
+        go.filter(|number| *number < all.len())
     }
 
     fn look(window: HWND) -> Look {
@@ -959,13 +1028,16 @@ mod work {
         }
     }
 
+    /// Which screens of a visit count.
+    type Which = fn(&Visit) -> &Vec<Area>;
+
     /// The screens of the visitor who used the mouse last, and the pointer's place then. None
     /// while somebody at the computer is working there.
-    fn visitors_screens() -> Option<(Vec<Area>, (i32, i32))> {
-        let (visit, since, pointer) = crate::input_service::soni_last_visitor()?;
+    fn visitors_screens(which: Which) -> Option<(Vec<Area>, (i32, i32))> {
+        let (visitor, since, pointer) = crate::input_service::soni_last_visitor()?;
         let screens = {
             let visits = VISITS.lock().unwrap();
-            visits.iter().find(|(id, _)| *id == visit)?.1.clone()
+            which(visits.iter().find(|visit| visit.id == visitor)?).clone()
         };
         let mut now = winapi::shared::windef::POINT { x: 0, y: 0 };
         unsafe { GetCursorPos(&mut now) };
@@ -989,7 +1061,7 @@ mod work {
     }
 
     /// Moves the window when it stands where the visitor does not see it. None when it does not.
-    fn fetch(window: HWND) -> Option<Move> {
+    fn fetch(window: HWND, which: Which) -> Option<Move> {
         if !is_to_be_seen(window) || state(window) == State::Small {
             return None;
         }
@@ -997,7 +1069,7 @@ mod work {
         if !look.is_window() || area.width() < 2 || area.height() < 2 {
             return None;
         }
-        let (screens, pointer) = visitors_screens()?;
+        let (screens, pointer) = visitors_screens(which)?;
         let screen = wanted(&area, &screens, pointer)?;
         let (from, to) = (Screen::at(&area)?, Screen::at(&screen)?);
         // One outside of all screens hides there on purpose.
@@ -1014,8 +1086,10 @@ mod work {
 
     /// Windows asks for the rights of an administrator on a desktop of its own, and nobody tells
     /// about the windows there. So they are looked up as long as it is open. A thread that follows
-    /// news cannot go there, this is another one.
+    /// news cannot go there, this is another one. The sign-in is there too. It fills the main screen
+    /// and stays, so the visitor is taken to it.
     fn follow_to_other_desktop() {
+        const SIGN_IN_WINDOW: &str = "LogonUI Logon Window";
         static THERE: AtomicBool = AtomicBool::new(false);
         if !crate::platform::desktop_changed() || THERE.swap(true, Ordering::SeqCst) {
             return;
@@ -1027,10 +1101,14 @@ mod work {
                 && ALLOWED.load(Ordering::Relaxed)
                 && !VISITS.lock().unwrap().is_empty()
             {
-                for window in windows() {
+                let open = windows();
+                let asks = open.iter().any(|window| look(*window).class == SIGN_IN_WINDOW);
+                SIGN_IN.store(asks, Ordering::Relaxed);
+                for window in open {
                     // No quarrel with a window that always goes back.
                     let times = moved.iter().filter(|known| **known == window).count();
-                    if let Some(way) = (times < 5).then(|| fetch(window)).flatten() {
+                    let way = (times < 5).then(|| fetch(window, |visit| &visit.on_view));
+                    if let Some(way) = way.flatten() {
                         moved.push(window);
                         late.extend(way.late());
                     }
@@ -1038,6 +1116,7 @@ mod work {
                 late.retain_mut(goes_on);
                 sleep(Duration::from_millis(200));
             }
+            SIGN_IN.store(false, Ordering::Relaxed);
             THERE.store(false, Ordering::SeqCst);
         });
     }
@@ -1124,8 +1203,8 @@ mod work {
             let (due, rest) = later.into_iter().partition(|(at, _)| *at <= Instant::now());
             later = rest;
             if ALLOWED.load(Ordering::Relaxed) {
-                let late = due.into_iter().filter_map(|(_, window)| fetch(window)?.late());
-                look_after(late.collect());
+                let moved = due.into_iter().filter_map(|(_, window)| fetch(window, |v| &v.for_new));
+                look_after(moved.filter_map(|way| way.late()).collect());
                 if desktop_known.elapsed() > Duration::from_millis(300) {
                     follow_to_other_desktop();
                     desktop_known = Instant::now();
@@ -1141,6 +1220,44 @@ mod work {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_locked_computer_takes_the_visitor_to_the_main_screen_and_back() {
+        let mut visit = Locked::default();
+        assert_eq!(visit.look(false, vec![2], 0, after(0)), (vec![2], None));
+        // Told once. New windows go where the visitor will be again.
+        assert_eq!(visit.look(true, vec![2], 0, after(1_000)), (vec![2], Some(0)));
+        assert_eq!(visit.look(true, vec![0], 0, after(2_000)), (vec![2], None));
+        assert_eq!(visit.look(true, vec![0], 0, after(60_000)), (vec![2], None));
+        assert_eq!(visit.look(false, vec![0], 0, after(61_000)), (vec![2], Some(2)));
+        assert_eq!(visit.look(false, vec![2], 0, after(62_000)), (vec![2], None));
+        // The next time with several on view, and the main screen is not the first one.
+        assert_eq!(visit.look(true, vec![0, 2], 1, after(70_000)), (vec![0, 2], Some(1)));
+        assert_eq!(visit.look(false, vec![1], 1, after(71_000)), (vec![0, 2], Some(0)));
+        assert_eq!(visit.look(false, vec![1], 1, after(72_000)), (vec![1], None));
+    }
+
+    #[test]
+    fn who_goes_to_another_screen_of_a_locked_computer_stays_there() {
+        let mut visit = Locked::default();
+        assert_eq!(visit.look(true, vec![2], 0, after(0)), (vec![2], Some(0)));
+        assert_eq!(visit.look(true, vec![1], 0, after(5_000)), (vec![1], None));
+        assert_eq!(visit.look(false, vec![1], 0, after(9_000)), (vec![1], None));
+        // The choice from last time comes a moment after the visit begins.
+        let mut visit = Locked::default();
+        assert_eq!(visit.look(true, vec![0], 0, after(0)), (vec![0], None));
+        assert_eq!(visit.look(true, vec![1, 2], 0, after(3_000)), (vec![1, 2], Some(0)));
+        // Later it is a person who chooses.
+        let mut visit = Locked::default();
+        assert_eq!(visit.look(true, vec![0, 1], 0, after(0)), (vec![0, 1], None));
+        assert_eq!(visit.look(true, vec![1], 0, after(11_000)), (vec![1], None));
+        assert_eq!(visit.look(false, vec![1], 0, after(12_000)), (vec![1], None));
+        // Nor is anybody moved who opens the main screen together with another one.
+        let mut visit = Locked::default();
+        assert_eq!(visit.look(true, vec![2], 0, after(0)).1, Some(0));
+        assert_eq!(visit.look(true, vec![0, 1], 0, after(4_000)), (vec![0, 1], None));
+        assert_eq!(visit.look(false, vec![0, 1], 0, after(5_000)), (vec![0, 1], None));
+    }
 
     const FIRST: Area = Area { left: 0, top: 0, right: 1280, bottom: 800 };
     const SECOND: Area = Area { left: 1280, top: 0, right: 3200, bottom: 1080 };
