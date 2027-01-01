@@ -10,7 +10,7 @@
 //! of Windows itself. A window that fills a whole screen without a frame stays where it is, such
 //! as a film, a slide show or the prices on a screen for customers.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Somebody at the computer counts as working for so long after their last move or key.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -62,6 +62,22 @@ impl Area {
     /// At least half of it is to be seen on this screen.
     fn is_on(&self, screen: &Self) -> bool {
         self.inside(screen) * 2 >= self.width() as i64 * self.height() as i64
+    }
+
+    /// All of it is on this screen, but for the edge of a window that Windows does not show.
+    fn fits(&self, screen: &Self) -> bool {
+        const EDGE: i32 = 20;
+        self.left >= screen.left - EDGE
+            && self.top >= screen.top - EDGE
+            && self.right <= screen.right + EDGE
+            && self.bottom <= screen.bottom + EDGE
+    }
+
+    /// Bigger or smaller than it was, in width and height alike: made for other dots.
+    fn is_scaled(&self, old: &Self) -> bool {
+        let wide = self.width() as f64 / old.width() as f64;
+        let high = self.height() as f64 / old.height() as f64;
+        (wide - 1.0).abs() > 0.05 && (wide / high - 1.0).abs() < 0.05
     }
 }
 
@@ -189,6 +205,112 @@ fn wanted(window: &Area, on_view: &[Area], pointer: (i32, i32)) -> Option<Area> 
     used.or_else(|| on_view.first()).copied()
 }
 
+/// The place that a window is to have, whatever size it takes there.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Clone, Copy, Debug)]
+enum Goal {
+    /// The same share of the free room, on another screen. Some windows can be made smaller for it.
+    Share {
+        share: Share,
+        free: Area,
+        resizable: bool,
+    },
+    /// Exactly where it was before.
+    Before(Area),
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Goal {
+    fn place(&self, now: &Area) -> Area {
+        let (share, free, resizable) = match self {
+            Self::Before(area) => return *area,
+            Self::Share {
+                share,
+                free,
+                resizable,
+            } => (share, free, *resizable),
+        };
+        let (mut width, mut height) = (now.width(), now.height());
+        if resizable {
+            width = width.min(free.width());
+            height = height.min(free.height());
+        }
+        let (x, y) = share.on(free, width, height);
+        Area::new(x, y, width, height)
+    }
+}
+
+/// A window that has just been moved. A busy program comes later, and some take their size for a
+/// screen with other dots only after a while. Then it would hang over the edge of the screen, so it
+/// is looked after for some seconds more.
+#[cfg_attr(not(windows), allow(dead_code))]
+struct Late {
+    goal: Goal,
+    /// All of the screen that it goes to.
+    screen: Area,
+    before: Area,
+    /// What was seen of it last, since it came.
+    known: Option<Area>,
+    since: Instant,
+}
+
+/// What is to be done with such a window.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, PartialEq)]
+enum Next {
+    Wait,
+    Place(Area),
+    /// Long enough, or somebody has moved it on.
+    Done,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Late {
+    /// How long a window is waited for, and how long it is looked after once it has come.
+    const COMES: Duration = Duration::from_secs(30);
+    const STAYS: Duration = Duration::from_secs(3);
+
+    fn new(goal: Goal, screen: Area, before: Area) -> Self {
+        Self {
+            goal,
+            screen,
+            before,
+            known: None,
+            since: Instant::now(),
+        }
+    }
+
+    fn look(&mut self, now: Area, at: Instant) -> Next {
+        let limit = self.known.map_or(Self::COMES, |_| Self::STAYS);
+        if at.saturating_duration_since(self.since) > limit {
+            return Next::Done;
+        }
+        let place = self.goal.place(&now);
+        let size = |area: &Area| (area.width(), area.height());
+        // The old place of a window may begin outside of its screen.
+        let is_there = (now.left, now.top) == (place.left, place.top)
+            || self.screen.holds((now.left + 30, now.top + 10));
+        let next = match self.known {
+            _ if now == place => Next::Wait,
+            None if now == self.before => return Next::Wait,
+            _ if !is_there => return Next::Done,
+            // It has come just now, but not to the right place.
+            None => Next::Place(place),
+            // That was told already.
+            Some(known) if known == now => Next::Wait,
+            Some(known) if size(&known) == size(&now) => return Next::Done,
+            Some(known) if now.is_scaled(&known) || !now.fits(&self.screen) => Next::Place(place),
+            // Somebody wants it in another size, such as half of the screen.
+            Some(_) => Next::Wait,
+        };
+        if self.known.is_none() {
+            self.since = at;
+        }
+        self.known = Some(now);
+        next
+    }
+}
+
 /// What the visitor asked for.
 #[derive(Debug, PartialEq)]
 pub enum Wish {
@@ -221,7 +343,6 @@ mod work {
             Mutex,
         },
         thread::sleep,
-        time::Instant,
     };
     use winapi::{
         shared::{
@@ -316,6 +437,9 @@ mod work {
     static WATCHING: AtomicBool = AtomicBool::new(false);
     /// Where the windows were that a press brought over, those in front first.
     static MOVED: Mutex<Vec<Before>> = Mutex::new(Vec::new());
+    /// Windows that have just been moved, and whether a thread looks after them.
+    static LATE: Mutex<Vec<(isize, Late)>> = Mutex::new(Vec::new());
+    static LOOKING_AFTER: AtomicBool = AtomicBool::new(false);
 
     thread_local! {
         /// What Windows told the watching thread: the kind of news and the window.
@@ -440,19 +564,30 @@ mod work {
         unsafe { SetWindowPlacement(window, &placement) };
     }
 
+    /// Puts an open window to its place. Says whether it stands there already.
+    fn put(window: HWND, now: &Area, goal: &Area) -> bool {
+        if now == goal {
+            return true;
+        }
+        let size = (goal.width(), goal.height());
+        let is_same_size = size == (now.width(), now.height());
+        place(window, goal.left, goal.top, (!is_same_size).then_some(size));
+        false
+    }
+
     /// A window on its way to another screen.
     struct Move {
         window: HWND,
         state: State,
-        share: Share,
+        before: Area,
+        goal: Goal,
         to: Screen,
-        resizable: bool,
     }
 
     impl Move {
         fn new(window: HWND, to: Screen) -> Option<Self> {
             let state = state(window);
-            let (area, from) = match state {
+            let (before, from) = match state {
                 State::Small => opens_at(&placement(window)?)?,
                 State::Open => {
                     let area = area(window)?;
@@ -464,12 +599,17 @@ mod work {
                     (area, Screen::at(&self::area(window)?)?)
                 }
             };
+            let style = unsafe { GetWindowLongW(window, GWL_STYLE) } as u32;
             Some(Self {
                 window,
                 state,
-                share: Share::of(&area, &from.free),
+                before,
+                goal: Goal::Share {
+                    share: Share::of(&before, &from.free),
+                    free: to.free,
+                    resizable: style & WS_THICKFRAME != 0,
+                },
                 to,
-                resizable: unsafe { GetWindowLongW(window, GWL_STYLE) } as u32 & WS_THICKFRAME != 0,
             })
         }
 
@@ -477,34 +617,20 @@ mod work {
             let Some(placement) = placement(self.window) else {
                 return;
             };
-            let normal = Area::from(placement.rcNormalPosition);
+            let normal = self.goal.place(&placement.rcNormalPosition.into());
             match self.state {
-                State::Small => {
-                    let (x, y) = self.share.on(&self.to.free, normal.width(), normal.height());
-                    let size = self.fitting(normal.width(), normal.height());
-                    let area = Area::new(x, y, size.0, size.1);
-                    open_later_at(self.window, placement, &area, &self.to);
-                }
+                State::Small => open_later_at(self.window, placement, &normal, &self.to),
                 State::Open => {
-                    if let Some(area) = area(self.window) {
-                        let (x, y) = self.share.on(&self.to.free, area.width(), area.height());
-                        place(self.window, x, y, None);
+                    if let Some(now) = area(self.window) {
+                        let goal = self.goal.place(&now);
+                        place(self.window, goal.left, goal.top, None);
                     }
                 }
                 State::Full => {
-                    let (x, y) = self.share.on(&self.to.free, normal.width(), normal.height());
                     unsafe { ShowWindowAsync(self.window, SW_SHOWNOACTIVATE) };
-                    place(self.window, x, y, None);
+                    place(self.window, normal.left, normal.top, None);
                     unsafe { ShowWindowAsync(self.window, SW_SHOWMAXIMIZED) };
                 }
-            }
-        }
-
-        fn fitting(&self, width: i32, height: i32) -> (i32, i32) {
-            if self.resizable {
-                (width.min(self.to.free.width()), height.min(self.to.free.height()))
-            } else {
-                (width, height)
             }
         }
 
@@ -514,17 +640,13 @@ mod work {
             if self.state != State::Open || state(self.window) != State::Open {
                 return true;
             }
-            let Some(area) = area(self.window) else {
-                return true;
-            };
-            let (width, height) = self.fitting(area.width(), area.height());
-            let (x, y) = self.share.on(&self.to.free, width, height);
-            if area == Area::new(x, y, width, height) {
-                return true;
-            }
-            let is_same_size = (width, height) == (area.width(), area.height());
-            place(self.window, x, y, (!is_same_size).then_some((width, height)));
-            false
+            area(self.window).map_or(true, |now| put(self.window, &now, &self.goal.place(&now)))
+        }
+
+        /// A full or a small one finds its place by itself.
+        fn late(&self) -> Option<(isize, Late)> {
+            let late = Late::new(self.goal, self.to.all, self.before);
+            (self.state == State::Open).then_some((self.window as _, late))
         }
     }
 
@@ -539,6 +661,57 @@ mod work {
         }
     }
 
+    /// Somebody moves it with the mouse just now, or pulls at its edge.
+    fn is_in_hand(window: HWND) -> bool {
+        unsafe {
+            let mut info: GUITHREADINFO = std::mem::zeroed();
+            info.cbSize = std::mem::size_of::<GUITHREADINFO>() as _;
+            let thread = GetWindowThreadProcessId(window, std::ptr::null_mut());
+            GetGUIThreadInfo(thread, &mut info) != 0 && info.flags & GUI_INMOVESIZE != 0
+        }
+    }
+
+    /// Looks at a window that has just been moved. Says whether to look again.
+    fn goes_on((window, late): &mut (isize, Late)) -> bool {
+        let window = *window as HWND;
+        if state(window) != State::Open || is_in_hand(window) {
+            return false;
+        }
+        let Some(now) = area(window) else {
+            return false;
+        };
+        match late.look(now, Instant::now()) {
+            Next::Wait => true,
+            Next::Done => false,
+            Next::Place(goal) => {
+                log::info!("A moved window took its size later, placed again");
+                put(window, &now, &goal);
+                true
+            }
+        }
+    }
+
+    /// Nobody waits for this: it goes on for some seconds by itself.
+    fn look_after(new: Vec<(isize, Late)>) {
+        let mut all = LATE.lock().unwrap();
+        // Only the last place that a window was sent to counts.
+        all.retain(|(window, _)| !new.iter().any(|(other, _)| other == window));
+        all.extend(new);
+        if all.is_empty() || LOOKING_AFTER.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        std::thread::spawn(|| loop {
+            sleep(Duration::from_millis(100));
+            let mut all = LATE.lock().unwrap();
+            all.retain_mut(goes_on);
+            if all.is_empty() {
+                // Decided under the same lock, so none gets lost.
+                LOOKING_AFTER.store(false, Ordering::SeqCst);
+                break;
+            }
+        });
+    }
+
     /// Brings every window to this screen. Says how many came and how many stayed away because
     /// they fill a screen of their own.
     pub fn bring(screen: Area) -> (usize, usize) {
@@ -546,8 +719,10 @@ mod work {
             return (0, 0);
         };
         let front = unsafe { GetForegroundWindow() };
-        let (mut moves, mut befores, mut order) = (Vec::new(), Vec::new(), Vec::new());
+        let order = in_their_order();
+        let (mut moves, mut befores) = (Vec::new(), Vec::new());
         let (mut stayed, mut found_again) = (0, 0);
+        let brought = MOVED.lock().unwrap().clone();
         for window in windows() {
             let look = look(window);
             let (Some(area), Some(placement)) = (area(window), placement(window)) else {
@@ -556,7 +731,6 @@ mod work {
             if !look.is_window() || area.width() < 2 || area.height() < 2 {
                 continue;
             }
-            order.push(window);
             let state = state(window);
             let found = match state {
                 State::Small => opens_at(&placement),
@@ -584,14 +758,19 @@ mod work {
                     found_again += 1;
                     continue;
                 }
-                befores.push(Before {
+                let now = Before {
                     window: window as _,
                     process: process(window),
                     state,
                     area,
                     placement,
                     to: to.all,
+                };
+                // One that was brought to another screen before goes back to its very first place.
+                let first = brought.iter().find(|old| {
+                    old.window == now.window && is_same(old) && has_come(old)
                 });
+                befores.push(first.map_or(now, |old| Before { to: to.all, ..*old }));
             }
         }
         // From the back to the front, as each full window comes to the front on its way.
@@ -600,23 +779,25 @@ mod work {
         if moves.iter().any(|each| each.state == State::Full) {
             in_order(&order, front);
         }
-        let arrived = |before: &Before| {
-            let window = before.window as HWND;
-            match before.state {
-                State::Small => opens_at(&placement(window)?).map(|(_, screen)| screen == to),
-                _ => Some(Screen::at(&area(window)?)? == to),
-            }
-        };
-        let count = befores.len();
-        befores.retain(|before| arrived(before).unwrap_or(false));
-        let moved = befores.len() + found_again;
-        let count = count + found_again;
+        look_after(moves.iter().filter_map(Move::late).collect());
+        let moved = befores.iter().filter(|before| has_come(before)).count() + found_again;
+        let count = befores.len() + found_again;
         log::info!("Windows brought to one screen: {moved} of {count}, left alone: {stayed}");
         let mut all = MOVED.lock().unwrap();
         all.retain(|old| is_same(old) && !befores.iter().any(|new| new.window == old.window));
         befores.append(&mut all);
         *all = befores;
         (moved, stayed)
+    }
+
+    /// The windows from front to back, with the small lists and bars that belong to them.
+    fn in_their_order() -> Vec<HWND> {
+        let all = windows();
+        let real: Vec<HWND> = all.iter().copied().filter(|window| look(*window).is_window()).collect();
+        let counts = |window: &HWND| {
+            real.contains(window) || real.contains(&unsafe { GetWindow(*window, GW_OWNER) })
+        };
+        all.into_iter().filter(counts).collect()
     }
 
     /// Puts the windows in this order again, the first one in front.
@@ -633,6 +814,17 @@ mod work {
     fn is_same(before: &Before) -> bool {
         let window = before.window as HWND;
         unsafe { IsWindow(window) != 0 && process(window) == before.process }
+    }
+
+    /// It is on the screen that it was brought to. Not there: still on its way, or moved on by
+    /// somebody since then.
+    fn has_come(before: &Before) -> bool {
+        let window = before.window as HWND;
+        let on = match state(window) {
+            State::Small => placement(window).and_then(|placed| opens_at(&placed)).map(|(_, on)| on),
+            _ => area(window).and_then(|now| Screen::at(&now)),
+        };
+        on.map_or(false, |on| on.all == before.to)
     }
 
     /// Does what the visitor asks for and says what came of it: the number of the screen, how many
@@ -658,34 +850,33 @@ mod work {
     pub fn kept() -> usize {
         let mut all = MOVED.lock().unwrap();
         all.retain(is_same);
-        all.len()
+        all.iter().filter(|before| has_come(before)).count()
     }
 
     /// Puts all windows back to where they were before. One that somebody has moved on or closed
     /// since then is left alone.
     pub fn put_back() -> usize {
-        let befores = std::mem::take(&mut *MOVED.lock().unwrap());
+        let befores: Vec<Before> = {
+            let mut all = MOVED.lock().unwrap();
+            let (here, others) = all.drain(..).filter(is_same).partition(has_come);
+            // One that is still on its way can go back later.
+            *all = others;
+            here
+        };
         let front = unsafe { GetForegroundWindow() };
-        let order: Vec<HWND> = windows().into_iter().filter(|window| look(*window).is_window()).collect();
+        let order = in_their_order();
         let (mut done, mut was_full) = (0, false);
         let mut open = Vec::new();
-        for before in befores.iter().rev().filter(|before| is_same(before)) {
+        for before in befores.iter().rev() {
             let window = before.window as HWND;
-            let (Some(now), Some(placed)) = (area(window), placement(window)) else {
+            let Some(there) = area(window) else {
                 continue;
             };
             let state = state(window);
-            let on = match state {
-                State::Small => opens_at(&placed).map(|(_, screen)| screen.all),
-                _ => Screen::at(&now).map(|screen| screen.all),
-            };
-            if on != Some(before.to) {
-                continue;
-            }
             done += 1;
             let old = Area::from(before.placement.rcNormalPosition);
             match (before.state, state) {
-                (State::Open, State::Open) => open.push((window, before.area)),
+                (State::Open, State::Open) => open.push((window, before.area, there)),
                 (_, State::Small) => {
                     let mut placement = before.placement;
                     placement.showCmd = SW_SHOWMINNOACTIVE as _;
@@ -704,14 +895,14 @@ mod work {
                         unsafe { ShowWindowAsync(window, SW_SHOWNOACTIVATE) };
                     }
                     let area = if before.state == State::Open { before.area } else { old };
-                    open.push((window, area));
+                    open.push((window, area, there));
                 }
             }
         }
         // The size after the place: another screen may have other dots.
         for _ in 0..4 {
             let mut right = true;
-            for (window, before) in open.iter() {
+            for (window, before, _) in open.iter() {
                 if area(*window).map_or(false, |now| now != *before) {
                     right = false;
                     place(*window, before.left, before.top, None);
@@ -727,6 +918,11 @@ mod work {
             sleep(Duration::from_millis(100));
             in_order(&order, front);
         }
+        let late = open.into_iter().filter_map(|(window, before, there)| {
+            let screen = Screen::at(&before)?.all;
+            Some((window as _, Late::new(Goal::Before(before), screen, there)))
+        });
+        look_after(late.collect());
         log::info!("Windows put back: {done} of {}", befores.len());
         done
     }
@@ -792,38 +988,28 @@ mod work {
         }
     }
 
-    /// Moves the window when it stands where the visitor does not see it. Says whether it did.
-    fn fetch(window: HWND) -> bool {
+    /// Moves the window when it stands where the visitor does not see it. None when it does not.
+    fn fetch(window: HWND) -> Option<Move> {
         if !is_to_be_seen(window) || state(window) == State::Small {
-            return false;
+            return None;
         }
-        let (Some(area), look) = (area(window), look(window)) else {
-            return false;
-        };
+        let (area, look) = (area(window)?, look(window));
         if !look.is_window() || area.width() < 2 || area.height() < 2 {
-            return false;
+            return None;
         }
-        let Some((screens, pointer)) = visitors_screens() else {
-            return false;
-        };
-        let Some(screen) = wanted(&area, &screens, pointer) else {
-            return false;
-        };
-        let (Some(from), Some(to)) = (Screen::at(&area), Screen::at(&screen)) else {
-            return false;
-        };
+        let (screens, pointer) = visitors_screens()?;
+        let screen = wanted(&area, &screens, pointer)?;
+        let (from, to) = (Screen::at(&area)?, Screen::at(&screen)?);
         // One outside of all screens hides there on purpose.
         let fills = state(window) == State::Open && look.fills(&area, &from.all);
         if from == to || fills || area.inside(&from.all) == 0 {
-            return false;
+            return None;
         }
-        let Some(way) = Move::new(window, to) else {
-            return false;
-        };
+        let way = Move::new(window, to)?;
         way.start();
-        settle(&[way]);
+        settle(std::slice::from_ref(&way));
         raise(window);
-        true
+        Some(way)
     }
 
     /// Windows asks for the rights of an administrator on a desktop of its own, and nobody tells
@@ -836,7 +1022,7 @@ mod work {
         }
         std::thread::spawn(|| {
             crate::platform::try_change_desktop();
-            let mut moved: Vec<HWND> = Vec::new();
+            let (mut moved, mut late): (Vec<HWND>, Vec<_>) = Default::default();
             while !crate::platform::desktop_changed()
                 && ALLOWED.load(Ordering::Relaxed)
                 && !VISITS.lock().unwrap().is_empty()
@@ -844,10 +1030,12 @@ mod work {
                 for window in windows() {
                     // No quarrel with a window that always goes back.
                     let times = moved.iter().filter(|known| **known == window).count();
-                    if times < 5 && fetch(window) {
+                    if let Some(way) = (times < 5).then(|| fetch(window)).flatten() {
                         moved.push(window);
+                        late.extend(way.late());
                     }
                 }
+                late.retain_mut(goes_on);
                 sleep(Duration::from_millis(200));
             }
             THERE.store(false, Ordering::SeqCst);
@@ -936,9 +1124,8 @@ mod work {
             let (due, rest) = later.into_iter().partition(|(at, _)| *at <= Instant::now());
             later = rest;
             if ALLOWED.load(Ordering::Relaxed) {
-                for (_, window) in due {
-                    fetch(window);
-                }
+                let late = due.into_iter().filter_map(|(_, window)| fetch(window)?.late());
+                look_after(late.collect());
                 if desktop_known.elapsed() > Duration::from_millis(300) {
                     follow_to_other_desktop();
                     desktop_known = Instant::now();
@@ -1057,6 +1244,87 @@ mod tests {
         // To be seen already, or nobody looks.
         assert_eq!(wanted(&window, &[FIRST, SECOND], (100, 100)), None);
         assert_eq!(wanted(&window, &[], (100, 100)), None);
+    }
+
+    /// On the second screen, where everything is one and a half times as big.
+    fn on_its_way(window: Area) -> Late {
+        let goal = Goal::Share {
+            share: Share::of(&window, &ABOVE),
+            free: SECOND,
+            resizable: true,
+        };
+        Late::new(goal, SECOND, window)
+    }
+
+    fn after(millis: u64) -> Instant {
+        Instant::now() + Duration::from_millis(millis)
+    }
+
+    #[test]
+    fn a_window_that_grows_later_does_not_hang_over_the_edge() {
+        // In the lower right corner it would lose its buttons.
+        let old = Area::new(-400, -300, 400, 300);
+        let mut window = on_its_way(old);
+        let (small, big) = (Area::new(2800, 780, 400, 300), Area::new(2800, 780, 600, 450));
+        assert_eq!(window.look(small, after(100)), Next::Wait);
+        assert_eq!(window.look(small, after(900)), Next::Wait);
+        let right = Area::new(2600, 630, 600, 450);
+        assert_eq!(window.look(big, after(1000)), Next::Place(right));
+        // It takes its time for that as well, and is told only once.
+        assert_eq!(window.look(big, after(1100)), Next::Wait);
+        assert_eq!(window.look(right, after(1200)), Next::Wait);
+        assert_eq!(window.look(right, after(3000)), Next::Wait);
+        assert_eq!(window.look(right, after(3200)), Next::Done);
+        // Another one only grows wider.
+        let mut window = on_its_way(old);
+        assert_eq!(window.look(small, after(100)), Next::Wait);
+        let wide = Area::new(2800, 780, 700, 300);
+        assert_eq!(window.look(wide, after(200)), Next::Place(Area::new(2500, 780, 700, 300)));
+    }
+
+    #[test]
+    fn a_busy_program_is_waited_for() {
+        let old = Area::new(-400, -300, 400, 300);
+        let mut window = on_its_way(old);
+        assert_eq!(window.look(old, after(20_000)), Next::Wait);
+        // Then it does everything at once.
+        let (big, right) = (Area::new(2800, 780, 600, 450), Area::new(2600, 630, 600, 450));
+        assert_eq!(window.look(big, after(21_000)), Next::Place(right));
+        // Another one never comes.
+        let mut window = on_its_way(old);
+        assert_eq!(window.look(old, after(31_000)), Next::Done);
+    }
+
+    #[test]
+    fn what_somebody_moves_on_is_left_alone() {
+        let seen = || {
+            let mut window = on_its_way(Area::new(-400, -300, 400, 300));
+            assert_eq!(window.look(Area::new(2800, 780, 400, 300), after(100)), Next::Wait);
+            window
+        };
+        // Pushed aside.
+        assert_eq!(seen().look(Area::new(2000, 500, 400, 300), after(200)), Next::Done);
+        // On to another screen, where it has another size again.
+        assert_eq!(seen().look(Area::new(100, 100, 267, 200), after(200)), Next::Done);
+        // Half of the screen: the edge that is not to be seen stands out a little.
+        let (half, mut window) = (Area::new(1269, 0, 982, 1019), seen());
+        assert_eq!(window.look(half, after(200)), Next::Wait);
+        assert_eq!(window.look(half, after(300)), Next::Wait);
+    }
+
+    #[test]
+    fn a_window_goes_back_to_its_old_size() {
+        let old = Area::new(100, 100, 400, 300);
+        let mut window = Late::new(Goal::Before(old), FIRST, Area::new(2600, 630, 600, 450));
+        assert_eq!(window.look(old, after(100)), Next::Wait);
+        // Its program makes it smaller once more for the other dots.
+        assert_eq!(window.look(Area::new(100, 100, 267, 200), after(600)), Next::Place(old));
+        assert_eq!(window.look(old, after(700)), Next::Wait);
+        // The same with one that begins outside of its screen.
+        let old = Area::new(-200, -50, 900, 600);
+        let mut window = Late::new(Goal::Before(old), FIRST, Area::new(1300, 20, 1350, 900));
+        assert_eq!(window.look(old, after(100)), Next::Wait);
+        assert_eq!(window.look(Area::new(-200, -50, 600, 400), after(600)), Next::Place(old));
     }
 
     #[test]
