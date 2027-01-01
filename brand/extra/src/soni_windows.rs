@@ -854,29 +854,34 @@ mod work {
         });
     }
 
-    /// The window in front, and since when it is closed or small.
+    /// The window in front, and since when it is hidden or small (false) or closed (true).
     struct Front {
         window: HWND,
-        gone: Option<Instant>,
+        gone: Option<(bool, Instant)>,
     }
 
     impl Front {
+        fn new(window: HWND) -> Self {
+            Self { window, gone: None }
+        }
+
         fn look(&mut self) {
-            let is_gone = unsafe { IsWindowVisible(self.window) == 0 || IsIconic(self.window) != 0 };
-            self.gone = match (is_gone, self.gone) {
-                (false, _) => None,
-                (true, None) => Some(Instant::now()),
-                (true, since) => since,
+            let closed = unsafe { IsWindow(self.window) } == 0;
+            let hidden = unsafe { IsWindowVisible(self.window) == 0 || IsIconic(self.window) != 0 };
+            self.gone = match self.gone {
+                _ if !closed && !hidden => None,
+                Some((known, since)) if known == closed => Some((known, since)),
+                _ => Some((closed, Instant::now())),
             };
         }
 
         /// Another window is in front now. When the one before has just been closed or made small,
         /// Windows took the next one in line: no wish of anybody, so that one stays where it is.
+        /// A program may hide its window and keep the front until it ends, seconds later.
         fn changes_by_itself(&mut self, window: HWND) -> bool {
             self.look();
-            let just_gone = self.gone.map_or(false, |since| since.elapsed() < NEXT_IN_LINE);
-            self.window = window;
-            self.gone = None;
+            let just_gone = self.gone.map_or(false, |(_, since)| since.elapsed() < NEXT_IN_LINE);
+            *self = Self::new(window);
             just_gone
         }
     }
@@ -887,10 +892,7 @@ mod work {
     fn watch() {
         // A program may choose the place of its window only after showing it.
         const LOOK_AGAIN: [u64; 2] = [300, 1000];
-        let mut front = Front {
-            window: unsafe { GetForegroundWindow() },
-            gone: None,
-        };
+        let mut front = Front::new(unsafe { GetForegroundWindow() });
         let mut later: Vec<(Instant, HWND)> = Vec::new();
         let mut desktop_known = Instant::now();
         let hooks = [EVENT_SYSTEM_FOREGROUND, EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED].map(|event| {
