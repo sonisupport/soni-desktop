@@ -2353,27 +2353,30 @@ pub fn soni_last_visitor() -> Option<(i32, Duration, (i32, i32))> {
                         self.soni_on_view();
 """, 1),
         (conn, """    /// Says whether this visitor may draw here, as soon as the console has said it.
-""", """    /// Windows that open where this visitor does not look come over to the screen on view. Not for
-    /// somebody who may only watch. Who follows the active window gets there anyway.
+""", """    /// Windows that open where this visitor does not look come over to the screen on view. For the
+    /// sign-in of Windows it is the other way round, the visitor is taken to it. Not for somebody
+    /// who may only watch. Who follows the active window gets there anyway.
     #[cfg(windows)]
     fn soni_on_view(&self) {
-        let mut seen = Vec::new();
+        let (mut screens, mut on_view) = (Vec::new(), Vec::new());
         if self.is_authed_remote_conn()
             && self.peer_keyboard_enabled()
             && !self.follow_remote_window
         {
-            let screens = Self::soni_screens();
+            screens = Self::soni_screens();
             if screens.len() > 1 {
                 if let Some(server) = self.server.upgrade() {
-                    let on_view = server.read().unwrap().soni_screens_of(self.inner.id);
-                    seen = on_view
-                        .into_iter()
-                        .filter_map(|number| screens.get(number).copied())
-                        .collect();
+                    on_view = server.read().unwrap().soni_screens_of(self.inner.id);
                 }
             }
         }
-        crate::soni_windows::on_view(self.inner.id, seen);
+        if let Some(number) = crate::soni_windows::on_view(self.inner.id, on_view, &screens) {
+            let mut misc = Misc::new();
+            misc.set_follow_current_display(number as i32);
+            let mut msg_out = Message::new();
+            msg_out.set_misc(misc);
+            self.inner.clone().send(Arc::new(msg_out));
+        }
     }
 
     /// The places of all screens, in the order of their numbers.
@@ -2426,7 +2429,7 @@ pub fn soni_last_visitor() -> Option<(i32, Duration, (i32, i32))> {
         (conn, """            crate::soni_drawing::gone(self.0);
 """, """            crate::soni_drawing::gone(self.0);
             #[cfg(windows)]
-            crate::soni_windows::on_view(self.0, Vec::new());
+            crate::soni_windows::on_view(self.0, Vec::new(), &[]);
 """, 1),
         (sync, """                        #[cfg(windows)]
                         if let Some(visits) = rsp.remove("draw") {
