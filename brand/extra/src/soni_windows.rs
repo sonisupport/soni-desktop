@@ -4,7 +4,7 @@
 //! * One press brings all open windows to the screen on view, another one puts them back.
 //! * A window that opens during the visit, or comes to the front, on a screen that nobody has on
 //!   view moves over to the one that is. Not while somebody at the computer is working there, and
-//!   not for a visitor who only watches and never used the mouse.
+//!   not for a visitor who only watches and has used neither mouse nor keyboard.
 //!
 //! Only windows with a title bar or a place in the taskbar are touched: no menus, no tips, nothing
 //! of Windows itself. A window that fills a whole screen without a frame stays where it is, such
@@ -137,9 +137,9 @@ impl Look {
     const IN_TASKBAR: u32 = 0x4_0000;
     const NEVER_ACTIVE: u32 = 0x800_0000;
 
-    /// Parts of Windows itself: the desktop, taskbars, the start menu, the list of Alt+Tab, menus
-    /// and tips.
-    const WINDOWS_ITSELF: [&'static str; 18] = [
+    /// Parts of Windows itself: the desktop, taskbars, the start menu, the list of Alt+Tab, the
+    /// picture of a locked computer, menus and tips.
+    const WINDOWS_ITSELF: [&'static str; 21] = [
         "Progman",
         "WorkerW",
         "Shell_TrayWnd",
@@ -152,6 +152,9 @@ impl Look {
         "ForegroundStaging",
         "TaskListThumbnailWnd",
         "Shell_InputSwitchTopLevelWindow",
+        "LockScreenBackstopFrame",
+        "LockScreenControllerProxyWindow",
+        "LockScreenInputOcclusionFrame",
         "IPTip_Main_Window",
         "WindowsScreenSaverClass",
         "tooltips_class32",
@@ -1045,8 +1048,8 @@ mod work {
     /// Which screens of a visit count.
     type Which = fn(&Visit) -> &Vec<Area>;
 
-    /// The screens of the visitor who used the mouse last, and the pointer's place then. None
-    /// while somebody at the computer is working there.
+    /// The screens of the visitor who did something last, and where visitors left the pointer.
+    /// None while somebody at the computer is working there.
     fn visitors_screens(which: Which) -> Option<(Vec<Area>, (i32, i32))> {
         let (visitor, since, pointer) = crate::input_service::soni_last_visitor()?;
         let screens = {
@@ -1173,13 +1176,32 @@ mod work {
 
     const NEXT_IN_LINE: Duration = Duration::from_millis(500);
 
+    /// After the sign-in Windows puts the window in front that was there before the lock. It covers
+    /// what came meanwhile, so those come over once more, now in front of it.
+    fn fetch_again(came: &[HWND]) {
+        let moved: Vec<_> =
+            came.iter().filter_map(|window| fetch(*window, |visit| &visit.for_new, None)).collect();
+        look_after(moved.iter().filter_map(Move::late).collect());
+        let is_covered = !came.contains(&unsafe { GetForegroundWindow() });
+        if is_covered && visitors_screens(|visit| &visit.for_new).is_some() {
+            came.iter().filter(|window| is_to_be_seen(**window)).for_each(|window| raise(*window));
+        }
+    }
+
     /// Runs as long as there are visits. Looks at every window that appears or comes to the front.
     fn watch() {
         // A program may choose the place of its window only after showing it.
         const LOOK_AGAIN: [u64; 2] = [300, 1000];
-        // After the sign-in Windows puts the window in front that was there before: no news either.
+        // The window from before the lock, in front again so soon after the sign-in, is no news.
         const AFTER_SIGN_IN: Duration = Duration::from_secs(2);
+        const IN_PLACE: Duration = Duration::from_millis(300);
+        let soon_after = |at: Option<Instant>| at.map_or(false, |at| at.elapsed() < AFTER_SIGN_IN);
         let mut signed_in: Option<Instant> = None;
+        // The picture of a locked computer comes before the sign-in, often for hours.
+        let (mut is_locked, mut locked) = (false, None);
+        // What came since then, and when something may have covered it.
+        let mut came: Vec<HWND> = Vec::new();
+        let mut covered: Option<Instant> = None;
         let mut front = Front::new(unsafe { GetForegroundWindow() });
         let mut later: Vec<(Instant, HWND)> = Vec::new();
         let mut desktop_known = Instant::now();
@@ -1208,12 +1230,19 @@ mod work {
             if SIGN_IN.load(Ordering::Relaxed) {
                 signed_in = Some(Instant::now());
             }
+            if is_locked || SIGN_IN.load(Ordering::Relaxed) {
+                locked = Some(Instant::now());
+                covered = locked;
+            }
+            let (is_back, is_new) = (soon_after(signed_in), soon_after(locked));
             let news = NEWS.with(|news| std::mem::take(&mut *news.borrow_mut()));
             for (event, window) in news {
                 let window = window as HWND;
                 let counts = match event {
                     EVENT_SYSTEM_FOREGROUND => {
-                        let is_back = signed_in.map_or(false, |at| at.elapsed() < AFTER_SIGN_IN);
+                        if is_new {
+                            covered = Some(Instant::now());
+                        }
                         !front.changes_by_itself(window) && !is_back
                     }
                     // Another virtual desktop shows all its windows at once.
@@ -1227,17 +1256,34 @@ mod work {
                 }
             }
             front.look();
-            let (due, rest) = later.into_iter().partition(|(at, _)| *at <= Instant::now());
+            let (due, rest): (Vec<_>, _) =
+                later.into_iter().partition(|(at, _)| *at <= Instant::now());
             later = rest;
+            for (_, window) in due.iter().filter(|_| is_new) {
+                if is_to_be_seen(*window) && look(*window).is_window() && !came.contains(window) {
+                    came.push(*window);
+                }
+            }
+            let in_place = covered.map_or(false, |at| at.elapsed() > IN_PLACE);
             if ALLOWED.load(Ordering::Relaxed) {
                 let moved = due
                     .into_iter()
                     .filter_map(|(_, window)| fetch(window, |visit| &visit.for_new, None));
                 look_after(moved.filter_map(|way| way.late()).collect());
+                if in_place {
+                    fetch_again(&came);
+                }
                 if desktop_known.elapsed() > Duration::from_millis(300) {
                     follow_to_other_desktop();
+                    is_locked = crate::platform::is_logon_screen();
                     desktop_known = Instant::now();
                 }
+            }
+            if in_place {
+                covered = None;
+            }
+            if !is_new && covered.is_none() {
+                came.clear();
             }
         }
         for hook in hooks {
