@@ -637,6 +637,22 @@ mod work {
         Some((area, screen))
     }
 
+    /// The screen that a window is on. For a small one: where it will open.
+    fn belongs_to(window: HWND) -> Option<Area> {
+        let on = match state(window) {
+            State::Small => opens_at(&placement(window)?)?.1,
+            _ => Screen::at(&area(window)?)?,
+        };
+        Some(on.all)
+    }
+
+    /// Changes where a small window will open. It stays small.
+    fn keep_small(window: HWND, mut placement: WINDOWPLACEMENT) {
+        placement.showCmd = SW_SHOWMINNOACTIVE as _;
+        placement.flags |= WPF_ASYNCWINDOWPLACEMENT;
+        unsafe { SetWindowPlacement(window, &placement) };
+    }
+
     fn open_later_at(window: HWND, mut placement: WINDOWPLACEMENT, area: &Area, screen: &Screen) {
         let (x, y) = (
             screen.free.left - screen.all.left,
@@ -644,9 +660,7 @@ mod work {
         );
         placement.rcNormalPosition =
             Area::new(area.left - x, area.top - y, area.width(), area.height()).into();
-        placement.showCmd = SW_SHOWMINNOACTIVE as _;
-        placement.flags |= WPF_ASYNCWINDOWPLACEMENT;
-        unsafe { SetWindowPlacement(window, &placement) };
+        keep_small(window, placement);
     }
 
     /// Puts an open window to its place. Says whether it stands there already.
@@ -723,10 +737,21 @@ mod work {
         /// A window may take another size on a screen with other dots, or may have put itself back.
         /// Says whether it stands right.
         fn check(&self) -> bool {
-            if self.state != State::Open || state(self.window) != State::Open {
-                return true;
+            let state = state(self.window);
+            if self.state == State::Open && state == State::Open {
+                return area(self.window)
+                    .map_or(true, |now| put(self.window, &now, &self.goal.place(&now)));
             }
-            area(self.window).map_or(true, |now| put(self.window, &now, &self.goal.place(&now)))
+            // A full one is open on its way. One that was closed meanwhile keeps nobody waiting.
+            let is_on_its_way = self.state == State::Full && state == State::Open;
+            !is_on_its_way && belongs_to(self.window).map_or(true, |on| on == self.to.all)
+        }
+
+        /// Now and then the first word has no effect on a small window. To say it again does no harm.
+        fn again(&self) {
+            if self.state == State::Small && state(self.window) == State::Small {
+                self.start();
+            }
         }
 
         /// A full or a small one finds its place by itself.
@@ -740,10 +765,11 @@ mod work {
     fn settle(moves: &[Move]) {
         for _ in 0..5 {
             sleep(Duration::from_millis(100));
-            let right = moves.iter().filter(|each| each.check()).count();
-            if right == moves.len() {
+            let late: Vec<&Move> = moves.iter().filter(|each| !each.check()).collect();
+            if late.is_empty() {
                 break;
             }
+            late.into_iter().for_each(Move::again);
         }
     }
 
@@ -866,14 +892,16 @@ mod work {
             in_order(&order, front);
         }
         look_after(moves.iter().filter_map(Move::late).collect());
-        let moved = befores.iter().filter(|before| has_come(before)).count() + found_again;
-        let count = befores.len() + found_again;
-        log::info!("Windows brought to one screen: {moved} of {count}, left alone: {stayed}");
+        let come = befores.iter().filter(|before| has_come(before)).count() + found_again;
+        let sent = befores.len() + found_again;
+        log::info!("Windows brought to one screen: {come} of {sent}, left alone: {stayed}");
         let mut all = MOVED.lock().unwrap();
         all.retain(|old| is_same(old) && !befores.iter().any(|new| new.window == old.window));
         befores.append(&mut all);
         *all = befores;
-        (moved, stayed)
+        // The windows of a busy program come as soon as it answers. None yet does not mean that
+        // there was nothing to bring.
+        (if come == 0 { sent } else { come }, stayed)
     }
 
     /// The windows from front to back, with the small lists and bars that belong to them.
@@ -905,12 +933,7 @@ mod work {
     /// It is on the screen that it was brought to. Not there: still on its way, or moved on by
     /// somebody since then.
     fn has_come(before: &Before) -> bool {
-        let window = before.window as HWND;
-        let on = match state(window) {
-            State::Small => placement(window).and_then(|placed| opens_at(&placed)).map(|(_, on)| on),
-            _ => area(window).and_then(|now| Screen::at(&now)),
-        };
-        on.map_or(false, |on| on.all == before.to)
+        belongs_to(before.window as HWND) == Some(before.to)
     }
 
     /// Does what the visitor asks for and says what came of it: the number of the screen, how many
@@ -952,7 +975,7 @@ mod work {
         let front = unsafe { GetForegroundWindow() };
         let order = in_their_order();
         let (mut done, mut was_full) = (0, false);
-        let mut open = Vec::new();
+        let (mut open, mut small) = (Vec::new(), Vec::new());
         for before in befores.iter().rev() {
             let window = before.window as HWND;
             let Some(there) = area(window) else {
@@ -963,12 +986,7 @@ mod work {
             let old = Area::from(before.placement.rcNormalPosition);
             match (before.state, state) {
                 (State::Open, State::Open) => open.push((window, before.area, there)),
-                (_, State::Small) => {
-                    let mut placement = before.placement;
-                    placement.showCmd = SW_SHOWMINNOACTIVE as _;
-                    placement.flags |= WPF_ASYNCWINDOWPLACEMENT;
-                    unsafe { SetWindowPlacement(window, &placement) };
-                }
+                (_, State::Small) => small.push((window, before.placement)),
                 (State::Full, _) => unsafe {
                     was_full = true;
                     ShowWindowAsync(window, SW_SHOWNOACTIVATE);
@@ -988,6 +1006,14 @@ mod work {
         // The size after the place: another screen may have other dots.
         for _ in 0..4 {
             let mut right = true;
+            for (window, before) in small.iter() {
+                let goal = Area::from(before.rcNormalPosition);
+                let now = placement(*window).map_or(goal, |now| now.rcNormalPosition.into());
+                if now != goal && self::state(*window) == State::Small {
+                    right = false;
+                    keep_small(*window, *before);
+                }
+            }
             for (window, before, _) in open.iter() {
                 if area(*window).map_or(false, |now| now != *before) {
                     right = false;
