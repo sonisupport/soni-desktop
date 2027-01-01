@@ -89,6 +89,8 @@ struct Share(f64, f64);
 
 #[cfg_attr(not(windows), allow(dead_code))]
 impl Share {
+    const MIDDLE: Self = Self(0.5, 0.5);
+
     fn of(window: &Area, screen: &Area) -> Self {
         let share = |start: i32, size: i32, from: i32, room: i32| {
             let free = room - size;
@@ -654,7 +656,8 @@ mod work {
     }
 
     impl Move {
-        fn new(window: HWND, to: Screen) -> Option<Self> {
+        /// It keeps its place in proportion, unless it is to have another one.
+        fn new(window: HWND, to: Screen, at: Option<Share>) -> Option<Self> {
             let state = state(window);
             let (before, from) = match state {
                 State::Small => opens_at(&placement(window)?)?,
@@ -674,7 +677,7 @@ mod work {
                 state,
                 before,
                 goal: Goal::Share {
-                    share: Share::of(&before, &from.free),
+                    share: at.unwrap_or_else(|| Share::of(&before, &from.free)),
                     free: to.free,
                     resizable: style & WS_THICKFRAME != 0,
                 },
@@ -821,7 +824,7 @@ mod work {
             if on == to && !is_lost {
                 continue;
             }
-            if let Some(each) = Move::new(window, to) {
+            if let Some(each) = Move::new(window, to, None) {
                 moves.push(each);
                 if is_lost {
                     found_again += 1;
@@ -1061,7 +1064,7 @@ mod work {
     }
 
     /// Moves the window when it stands where the visitor does not see it. None when it does not.
-    fn fetch(window: HWND, which: Which) -> Option<Move> {
+    fn fetch(window: HWND, which: Which, at: Option<Share>) -> Option<Move> {
         if !is_to_be_seen(window) || state(window) == State::Small {
             return None;
         }
@@ -1077,7 +1080,7 @@ mod work {
         if from == to || fills || area.inside(&from.all) == 0 {
             return None;
         }
-        let way = Move::new(window, to)?;
+        let way = Move::new(window, to, at)?;
         way.start();
         settle(std::slice::from_ref(&way));
         raise(window);
@@ -1107,7 +1110,9 @@ mod work {
                 for window in open {
                     // No quarrel with a window that always goes back.
                     let times = moved.iter().filter(|known| **known == window).count();
-                    let way = (times < 5).then(|| fetch(window, |visit| &visit.on_view));
+                    // And it may be seen here before Windows has put it in the middle.
+                    let middle = Some(Share::MIDDLE);
+                    let way = (times < 5).then(|| fetch(window, |visit| &visit.on_view, middle));
                     if let Some(way) = way.flatten() {
                         moved.push(window);
                         late.extend(way.late());
@@ -1203,7 +1208,9 @@ mod work {
             let (due, rest) = later.into_iter().partition(|(at, _)| *at <= Instant::now());
             later = rest;
             if ALLOWED.load(Ordering::Relaxed) {
-                let moved = due.into_iter().filter_map(|(_, window)| fetch(window, |v| &v.for_new));
+                let moved = due
+                    .into_iter()
+                    .filter_map(|(_, window)| fetch(window, |visit| &visit.for_new, None));
                 look_after(moved.filter_map(|way| way.late()).collect());
                 if desktop_known.elapsed() > Duration::from_millis(300) {
                     follow_to_other_desktop();
@@ -1282,6 +1289,8 @@ mod tests {
         // And back again.
         let share = Share::of(&Area::new(680, 200, 600, 400), &FIRST);
         assert_eq!(share.on(&SECOND, 600, 400), (2600, 340));
+        // What Windows asks goes to the middle, wherever it stands just then.
+        assert_eq!(Share::MIDDLE.on(&SECOND, 600, 400), (1940, 340));
     }
 
     #[test]
