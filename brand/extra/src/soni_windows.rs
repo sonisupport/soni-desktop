@@ -215,6 +215,8 @@ struct Locked {
     since: Option<Instant>,
     /// The screens on view before.
     before: Vec<usize>,
+    /// Since when the visitor is on the way back there.
+    over: Option<Instant>,
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -222,6 +224,7 @@ impl Locked {
     /// An app may choose its screens a moment after the visit begins. Later on, whoever goes to
     /// another screen wants to.
     const BEGINS: Duration = Duration::from_secs(10);
+    const WAY_BACK: Duration = Duration::from_secs(5);
 
     /// The screens where new windows belong, and the one to take the visitor to.
     fn look(
@@ -234,11 +237,19 @@ impl Locked {
         let only_main = on_view == [main];
         if !asks {
             self.since = None;
-            let before = std::mem::take(&mut self.before);
-            return match before.first().copied() {
-                Some(first) if only_main => (before, Some(first)),
-                _ => (on_view, None),
-            };
+            let told = self.over.take();
+            let is_late = told.map_or(false, |at| now.duration_since(at) > Self::WAY_BACK);
+            if self.before.is_empty() || !only_main || is_late {
+                self.before.clear();
+                return (on_view, None);
+            }
+            // New windows already go where the visitor will be in a moment.
+            self.over = told.or(Some(now));
+            let first = self.before.first().copied().filter(|_| told.is_none());
+            return (self.before.clone(), first);
+        }
+        if self.over.take().is_some() {
+            self.before.clear();
         }
         let since = *self.since.get_or_insert(now);
         if !self.before.is_empty() {
@@ -1149,12 +1160,14 @@ mod work {
 
         /// Another window is in front now. When the one before has just been closed or made small,
         /// Windows took the next one in line: no wish of anybody, so that one stays where it is.
-        /// A program may hide its window and keep the front until it ends, seconds later.
+        /// A program may hide its window and keep the front until it ends, seconds later. And after
+        /// a question of Windows the same window as before is told again.
         fn changes_by_itself(&mut self, window: HWND) -> bool {
+            let is_the_same = self.window == window && self.gone.is_none();
             self.look();
             let just_gone = self.gone.map_or(false, |(_, since)| since.elapsed() < NEXT_IN_LINE);
             *self = Self::new(window);
-            just_gone
+            is_the_same || just_gone
         }
     }
 
@@ -1164,6 +1177,9 @@ mod work {
     fn watch() {
         // A program may choose the place of its window only after showing it.
         const LOOK_AGAIN: [u64; 2] = [300, 1000];
+        // After the sign-in Windows puts the window in front that was there before: no news either.
+        const AFTER_SIGN_IN: Duration = Duration::from_secs(2);
+        let mut signed_in: Option<Instant> = None;
         let mut front = Front::new(unsafe { GetForegroundWindow() });
         let mut later: Vec<(Instant, HWND)> = Vec::new();
         let mut desktop_known = Instant::now();
@@ -1189,11 +1205,17 @@ mod work {
                     break;
                 }
             }
+            if SIGN_IN.load(Ordering::Relaxed) {
+                signed_in = Some(Instant::now());
+            }
             let news = NEWS.with(|news| std::mem::take(&mut *news.borrow_mut()));
             for (event, window) in news {
                 let window = window as HWND;
                 let counts = match event {
-                    EVENT_SYSTEM_FOREGROUND => !front.changes_by_itself(window),
+                    EVENT_SYSTEM_FOREGROUND => {
+                        let is_back = signed_in.map_or(false, |at| at.elapsed() < AFTER_SIGN_IN);
+                        !front.changes_by_itself(window) && !is_back
+                    }
                     // Another virtual desktop shows all its windows at once.
                     EVENT_OBJECT_UNCLOAKED => window == unsafe { GetForegroundWindow() },
                     _ => true,
@@ -1237,11 +1259,22 @@ mod tests {
         assert_eq!(visit.look(true, vec![0], 0, after(2_000)), (vec![2], None));
         assert_eq!(visit.look(true, vec![0], 0, after(60_000)), (vec![2], None));
         assert_eq!(visit.look(false, vec![0], 0, after(61_000)), (vec![2], Some(2)));
+        assert_eq!(visit.look(false, vec![0], 0, after(61_500)), (vec![2], None));
         assert_eq!(visit.look(false, vec![2], 0, after(62_000)), (vec![2], None));
+        // Whoever goes to the main screen now wants to be there.
+        assert_eq!(visit.look(false, vec![0], 0, after(62_500)), (vec![0], None));
         // The next time with several on view, and the main screen is not the first one.
         assert_eq!(visit.look(true, vec![0, 2], 1, after(70_000)), (vec![0, 2], Some(1)));
         assert_eq!(visit.look(false, vec![1], 1, after(71_000)), (vec![0, 2], Some(0)));
-        assert_eq!(visit.look(false, vec![1], 1, after(72_000)), (vec![1], None));
+        assert_eq!(visit.look(false, vec![1], 1, after(75_500)), (vec![0, 2], None));
+        // An app that does not go back stays where it is.
+        assert_eq!(visit.look(false, vec![1], 1, after(76_500)), (vec![1], None));
+        // Locked again on the way back: the visitor arrives at a black screen, and is told again.
+        let mut visit = Locked::default();
+        assert_eq!(visit.look(true, vec![2], 0, after(0)), (vec![2], Some(0)));
+        assert_eq!(visit.look(false, vec![0], 0, after(5_000)), (vec![2], Some(2)));
+        assert_eq!(visit.look(true, vec![0], 0, after(5_100)), (vec![0], None));
+        assert_eq!(visit.look(true, vec![2], 0, after(5_200)), (vec![2], Some(0)));
     }
 
     #[test]
