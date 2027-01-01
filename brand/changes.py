@@ -28,6 +28,7 @@ FORGOT = "import 'package:flutter_hbb/common/widgets/soni_forgot.dart';\n"
 HELP = "import 'package:flutter_hbb/desktop/widgets/soni_help.dart';\n"
 HELP_LINK = "import 'package:flutter_hbb/common/widgets/soni_help_link.dart';\n"
 DRAW = "import 'package:flutter_hbb/common/widgets/soni_draw.dart';\n"
+WINDOWS = "import 'package:flutter_hbb/common/widgets/soni_windows.dart';\n"
 PRINTING_NEXT_TO_YOU = "import 'package:flutter_hbb/desktop/widgets/soni_printing.dart';\n"
 CONSTS = "import 'package:flutter_hbb/consts.dart';\n"
 NAMES = "import 'package:flutter_hbb/common/widgets/soni_name.dart';\n"
@@ -2288,7 +2289,273 @@ import '../widgets/soni_draw_layer.dart';
 
 class _RecordMenu extends StatelessWidget {
 """, 1),
-        # 14. "Restart in safe mode": Windows starts with only its most basic parts, for repairs.
+        # 14. Windows on several screens. One press brings all of them to the screen on view, and
+        # what opens on another screen comes over by itself. The work is done in soni_windows.rs.
+        ('src/lib.rs', """mod soni_orders;
+mod soni_printer;
+""", """mod soni_orders;
+mod soni_printer;
+#[cfg(any(windows, all(test, target_os = "linux")))]
+#[cfg_attr(not(windows), allow(dead_code))]
+mod soni_windows;
+""", 1),
+        ('src/server.rs', """    fn get_subbed_displays_count(&self, conn_id: i32) -> usize {
+""", """    /// The numbers of the screens that this visit has on view.
+    #[cfg(windows)]
+    fn soni_screens_of(&self, conn_id: i32) -> Vec<usize> {
+        let prefix = VideoSource::Monitor.service_name_prefix();
+        let mut seen: Vec<usize> = self
+            .services
+            .iter()
+            .filter(|(_, service)| service.is_subed(conn_id))
+            .filter_map(|(name, _)| name.strip_prefix(prefix)?.parse().ok())
+            .collect();
+        seen.sort_unstable();
+        seen
+    }
+
+    fn get_subbed_displays_count(&self, conn_id: i32) -> usize {
+""", 1),
+        ('src/server/input_service.rs', """fn get_last_input_cursor_pos() -> (i32, i32) {
+    let lock = LATEST_PEER_INPUT_CURSOR.lock().unwrap();
+    (lock.x, lock.y)
+}
+""", """fn get_last_input_cursor_pos() -> (i32, i32) {
+    let lock = LATEST_PEER_INPUT_CURSOR.lock().unwrap();
+    (lock.x, lock.y)
+}
+
+/// The visitor who used the mouse here last, how long ago a visitor did anything, and where the
+/// pointer went.
+#[cfg(windows)]
+pub fn soni_last_visitor() -> Option<(i32, Duration, (i32, i32))> {
+    let last = *LATEST_PEER_INPUT_CURSOR.lock().unwrap();
+    let at = CLICK_TIME
+        .load(Ordering::SeqCst)
+        .max(MOUSE_MOVE_TIME.load(Ordering::SeqCst));
+    let since = Duration::from_millis((get_time() - at).max(0) as _);
+    (last.conn != 0).then_some((last.conn, since, (last.x, last.y)))
+}
+""", 1),
+        (conn, """                    conn.tell_drawing(&mut drawing).await;
+""", """                    conn.tell_drawing(&mut drawing).await;
+                    #[cfg(windows)]
+                    conn.soni_on_view();
+""", 1),
+        (conn, """                        self.handle_switch_display(s).await;
+""", """                        self.handle_switch_display(s).await;
+                        #[cfg(windows)]
+                        self.soni_on_view();
+""", 1),
+        (conn, """                        self.capture_displays(&add, &sub, &set).await;
+""", """                        self.capture_displays(&add, &sub, &set).await;
+                        #[cfg(windows)]
+                        self.soni_on_view();
+""", 1),
+        (conn, """    /// Says whether this visitor may draw here, as soon as the console has said it.
+""", """    /// Windows that open where this visitor does not look come over to the screen on view. Not for
+    /// somebody who may only watch. Who follows the active window gets there anyway.
+    #[cfg(windows)]
+    fn soni_on_view(&self) {
+        let mut seen = Vec::new();
+        if self.is_authed_remote_conn()
+            && self.peer_keyboard_enabled()
+            && !self.follow_remote_window
+        {
+            let screens = Self::soni_screens();
+            if screens.len() > 1 {
+                if let Some(server) = self.server.upgrade() {
+                    let on_view = server.read().unwrap().soni_screens_of(self.inner.id);
+                    seen = on_view
+                        .into_iter()
+                        .filter_map(|number| screens.get(number).copied())
+                        .collect();
+                }
+            }
+        }
+        crate::soni_windows::on_view(self.inner.id, seen);
+    }
+
+    /// The places of all screens, in the order of their numbers.
+    #[cfg(windows)]
+    fn soni_screens() -> Vec<crate::soni_windows::Area> {
+        display_service::get_sync_displays()
+            .iter()
+            .map(|s| crate::soni_windows::Area::new(s.x, s.y, s.width, s.height))
+            .collect()
+    }
+
+    /// Brings all windows to one screen or puts them back, and tells the visitor what came of it.
+    #[cfg(windows)]
+    fn soni_move_windows(&self, asked: &str) {
+        use crate::soni_windows::{follow, wish};
+        let Some(wish) = wish(asked).filter(|_| self.is_authed_remote_conn()) else {
+            return;
+        };
+        let may = self.peer_keyboard_enabled();
+        let mut visitor = self.inner.clone();
+        // It waits for the windows, up to half a second.
+        std::thread::spawn(move || {
+            let told = if may {
+                follow(wish, &Self::soni_screens())
+            } else {
+                Some("no".to_owned())
+            };
+            let Some(told) = told else {
+                return;
+            };
+            let mut misc = Misc::new();
+            misc.set_soni_order(format!("{}{told}", crate::soni_orders::WINDOWS));
+            let mut msg_out = Message::new();
+            msg_out.set_misc(misc);
+            visitor.send(Arc::new(msg_out));
+        });
+    }
+
+    /// Says whether this visitor may draw here, as soon as the console has said it.
+""", 1),
+        (conn, """                        } else if self.is_authed_remote_conn() && self.peer_keyboard_enabled() {
+                            if let Err(e) = crate::soni_orders::follow(&order) {
+""", """                        } else if let Some(asked) =
+                            order.strip_prefix(crate::soni_orders::WINDOWS)
+                        {
+                            self.soni_move_windows(asked);
+                        } else if self.is_authed_remote_conn() && self.peer_keyboard_enabled() {
+                            if let Err(e) = crate::soni_orders::follow(&order) {
+""", 1),
+        (conn, """            crate::soni_drawing::gone(self.0);
+""", """            crate::soni_drawing::gone(self.0);
+            #[cfg(windows)]
+            crate::soni_windows::on_view(self.0, Vec::new());
+""", 1),
+        (sync, """                        #[cfg(windows)]
+                        if let Some(visits) = rsp.remove("draw") {
+""", """                        #[cfg(windows)]
+                        if let Some(yes) = rsp.remove("windows") {
+                            crate::soni_windows::allow(yes.as_bool().unwrap_or(true));
+                        }
+                        #[cfg(windows)]
+                        if let Some(visits) = rsp.remove("draw") {
+""", 1),
+        (io, """                            self.handler.set_drawing(may == "yes");
+                        }
+""", """                            self.handler.set_drawing(may == "yes");
+                        } else if let Some(told) = note.strip_prefix(crate::soni_orders::WINDOWS) {
+                            self.handler.set_windows(told);
+                        }
+""", 1),
+        ('src/ui_session_interface.rs', """    fn set_drawing(&self, _may: bool) {}
+""", """    fn set_drawing(&self, _may: bool) {}
+    fn set_windows(&self, _told: &str) {}
+""", 1),
+        ('src/ui_session_interface.rs', """        // Marks for the other screen go the same way, and nothing breaks off for them.
+        if !order.starts_with(crate::soni_orders::DRAW) {
+""", """        // Marks for the other screen and the windows there go the same way, and nothing breaks off
+        // for them.
+        if !order.starts_with(crate::soni_orders::DRAW)
+            && !order.starts_with(crate::soni_orders::WINDOWS)
+        {
+""", 1),
+        ('src/flutter.rs', """        self.push_event("soni_draw", &[("may", &may.to_string())], &[]);
+    }
+""", """        self.push_event("soni_draw", &[("may", &may.to_string())], &[]);
+    }
+
+    fn set_windows(&self, told: &str) {
+        self.push_event("soni_windows", &[("told", told)], &[]);
+    }
+""", 1),
+        (model, WORDS, WINDOWS + WORDS, 1),
+        (model, """  late final draw = SoniDraw(
+""", """  late final windows = SoniWindows(
+      send: (order) => bind.sessionSetCommon(
+          sessionId: sessionId, key: 'soni-order', value: order));
+  late final draw = SoniDraw(
+""", 1),
+        (model, """      } else if (name == 'soni_draw') {
+""", """      } else if (name == 'soni_windows') {
+        windows.told(evt['told'] ?? '');
+      } else if (name == 'soni_draw') {
+""", 1),
+        (model, """    lastUserDisplay = null;
+    _cancelPendingMonitorRestore();
+    _secure = null;
+""", """    lastUserDisplay = null;
+    _cancelPendingMonitorRestore();
+    windows.gone();
+    _secure = null;
+""", 1),
+        # Its button stands beside the ones for the screens.
+        (bar, CONSTS, WINDOWS + CONSTS, 1),
+        (bar, """    toolbarItems
+        .add(_ControlMenu(id: widget.id, ffi: widget.ffi, state: widget.state));
+""", """    if (!isWeb && widget.ffi.connType == ConnType.defaultConn) {
+      toolbarItems.add(Obx(() => pi.displaysCount.value > 1
+          ? _WindowsMenu(id: widget.id)
+          : const Offstage()));
+    }
+    toolbarItems
+        .add(_ControlMenu(id: widget.id, ffi: widget.ffi, state: widget.state));
+""", 1),
+        (bar, """class _ControlMenu extends StatelessWidget {
+""", """class _WindowsMenu extends StatelessWidget {
+  final String id;
+  const _WindowsMenu({Key? key, required this.id}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final model = Provider.of<FfiModel>(context);
+    final pi = model.pi;
+    final why = SoniWindows.why(platform: pi.platform, version: pi.version);
+    return Obx(() {
+      final screen = CurrentDisplayState.find(id).value;
+      return _IconMenuButton(
+        assetName: 'assets/soni_windows.svg',
+        tooltip: why ?? SoniWindows.label(screen),
+        onPressed: why == null ? () => model.windows.bring(screen) : null,
+        color: why == null
+            ? _ToolbarTheme.blueColor
+            : _ToolbarTheme.inactiveColor,
+        hoverColor: why == null
+            ? _ToolbarTheme.hoverBlueColor
+            : _ToolbarTheme.hoverInactiveColor,
+      );
+    });
+  }
+}
+
+class _ControlMenu extends StatelessWidget {
+""", 1),
+        # On a phone it is in the list of actions.
+        (toolbar, WORDS, WINDOWS + WORDS, 1),
+        (toolbar, """  if (isDefaultConn && canSignOut(ffiModel)) {
+""", """  if (isMobile &&
+      isDefaultConn &&
+      pi.displays.length > 1 &&
+      SoniWindows.why(platform: pi.platform, version: pi.version) == null) {
+    final screen = pi.currentDisplay;
+    v.add(TTextMenu(
+        child: Text(SoniWindows.label(screen)),
+        onPressed: () => ffiModel.windows.bring(screen)));
+  }
+  if (isDefaultConn && canSignOut(ffiModel)) {
+""", 1),
+        # Every screen has its own button there without a menu in between. It is a setting of the
+        # base program; here it is on until somebody switches it off.
+        ('libs/hbb_common/src/config.rs',
+         """            keys::OPTION_ENABLE_FILE_COPY_PASTE => self.get_string(key, "Y", vec!["", "N"]),
+""", """            keys::OPTION_ENABLE_FILE_COPY_PASTE => self.get_string(key, "Y", vec!["", "N"]),
+            "show_monitors_toolbar" => self.get_string(key, "Y", vec!["", "N"]),
+""", 1),
+        (settings, """        b ? 'Y' : (key == kOptionEnableFileCopyPaste ? 'N' : defaultOptionNo),
+""", """        b
+            ? 'Y'
+            : (key == kOptionEnableFileCopyPaste ||
+                    key == kKeyShowMonitorsToolbar
+                ? 'N'
+                : defaultOptionNo),
+""", 1),
+        # 15. "Restart in safe mode": Windows starts with only its most basic parts, for repairs.
         # The console says whether the visitor is an administrator.
         ('src/lib.rs', 'mod soni_printer;\n',
          'mod soni_printer;\n#[cfg(any(windows, test))]\nmod soni_safemode;\n', 1),

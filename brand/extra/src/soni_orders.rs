@@ -13,6 +13,10 @@ pub const PERSON: &str = "person ";
 /// Drawing: the visitor sends marks with this word, the helped computer answers yes or no.
 pub const DRAW: &str = "draw ";
 
+/// One press brings all windows to the visitor's screen, see `soni_windows`. The visitor sends the
+/// number of the screen or "back", the answer begins with the same word.
+pub const WINDOWS: &str = "windows ";
+
 #[cfg(windows)]
 pub fn follow(order: &str) -> ResultType<()> {
     use windows::Win32::System::RemoteDesktop::{WTSDisconnectSession, WTSLogoffSession};
