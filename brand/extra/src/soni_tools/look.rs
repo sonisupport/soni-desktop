@@ -198,7 +198,9 @@ fn about(path: &str) -> Option<(Marks, String)> {
     let mut data = vec![0u32; size as usize / 4 + 1];
     let block = data.as_mut_ptr() as *mut c_void;
     unsafe { GetFileVersionInfoExW(FILE_VER_GET_NEUTRAL, &path, None, size, block) }.ok()?;
-    let ask = |what: &str| -> Option<&[u16]> {
+    let end = block as usize + size as usize;
+    // A text has its length in letters, the list of languages has it in bytes.
+    let ask = |what: &str, bytes: usize| -> Option<&[u16]> {
         let (mut at, mut length) = (std::ptr::null_mut(), 0);
         let there = unsafe {
             VerQueryValueW(block as *const c_void, &HSTRING::from(what), &mut at, &mut length)
@@ -206,12 +208,13 @@ fn about(path: &str) -> Option<(Marks, String)> {
         if !there.as_bool() || at.is_null() || length == 0 {
             return None;
         }
-        Some(unsafe { std::slice::from_raw_parts(at as *const u16, length as usize) })
+        // Some programs count wrong here. Nothing is read from behind the end.
+        let most = end.saturating_sub(at as usize) / 2;
+        let length = (length as usize / bytes).min(most);
+        Some(unsafe { std::slice::from_raw_parts(at as *const u16, length) })
     };
     let mut languages: Vec<String> = Vec::new();
-    // This length counts bytes, the one of a text counts letters.
-    if let Some(numbers) = ask(r"\VarFileInfo\Translation") {
-        let numbers = numbers.get(..numbers.len() / 2).unwrap_or_default();
+    if let Some(numbers) = ask(r"\VarFileInfo\Translation", 2) {
         for two in numbers.chunks_exact(2).take(8) {
             languages.push(format!("{:04x}{:04x}", two[0], two[1]));
         }
@@ -220,7 +223,7 @@ fn about(path: &str) -> Option<(Marks, String)> {
     languages.extend(["040904b0", "040904e4", "000004b0"].map(str::to_owned));
     let word = |name: &str| -> Option<String> {
         languages.iter().find_map(|language| {
-            let text = ask(&format!(r"\StringFileInfo\{language}\{name}"))?;
+            let text = ask(&format!(r"\StringFileInfo\{language}\{name}"), 1)?;
             let text = text.split(|c| *c == 0).next().unwrap_or_default();
             let text = String::from_utf16_lossy(text).trim().to_owned();
             (!text.is_empty()).then_some(text)
