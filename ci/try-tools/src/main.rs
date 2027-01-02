@@ -1,4 +1,5 @@
 //! tools-try.exe <folder> [seconds]: plays the console for the search for remote access tools.
+//! tools-try.exe --back: puts everything back, as when the app is taken off the computer.
 //!
 //! It reads what the console wants from <folder>\want.json whenever that file changes ("silent"
 //! instead of JSON: the console cannot be reached; "nothing": it does not know about tools), and
@@ -62,7 +63,11 @@ fn main() {
     use std::time::{Duration, Instant};
 
     let mut words = std::env::args().skip(1);
-    let folder = std::path::PathBuf::from(words.next().expect("a folder"));
+    let first = words.next().expect("a folder");
+    if first == "--back" {
+        return soni_tools::give_back();
+    }
+    let folder = std::path::PathBuf::from(first);
     let most = words.next().and_then(|n| n.parse().ok()).unwrap_or(u64::MAX);
     let start = Instant::now();
     let (mut have, mut got) = (String::new(), 0);

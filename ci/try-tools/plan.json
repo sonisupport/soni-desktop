@@ -1,14 +1,10 @@
-{
-  "include": [
-    { "os": "windows-2022", "part": "bare" },
-    { "os": "windows-2022", "part": "tools" },
-    { "os": "windows-2022", "part": "back" },
-    { "os": "windows-2022", "part": "windows" },
-    { "os": "windows-2022", "part": "hints" },
-    { "os": "windows-2025", "part": "bare" },
-    { "os": "windows-2025", "part": "tools" },
-    { "os": "windows-2025", "part": "hints" },
-    { "os": "windows-11-arm", "part": "tools" },
-    { "os": "windows-11-arm", "part": "windows" }
-  ]
-}
+{"include": [
+  { "os": "windows-2022", "part": "tools" },
+  { "os": "windows-2022", "part": "hints" },
+  { "os": "windows-2022", "part": "back" },
+  { "os": "windows-2022", "part": "nothing" },
+  { "os": "windows-2025", "part": "bare" },
+  { "os": "windows-2025", "part": "tools" },
+  { "os": "windows-2025", "part": "hints" },
+  { "os": "windows-11-arm", "part": "tools" }
+]}

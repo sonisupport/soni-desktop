@@ -866,7 +866,7 @@ fn look_at(path: &str, attributes: Option<u32>, more: &[Added]) -> Option<Seen> 
             added.or_else(|| list::sounds_like_one(&marks))
         })
     })?;
-    Some(Seen { known, version })
+    (!list::is_of_linux(&known, path)).then_some(Seen { known, version })
 }
 
 fn path_of(pid: u32) -> Option<String> {

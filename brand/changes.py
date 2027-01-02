@@ -2683,4 +2683,18 @@ class _ControlMenu extends StatelessWidget {
         ('src/lib.rs', '#[cfg(any(windows, test))]\nmod soni_safemode;\n',
          '#[cfg(any(windows, test))]\nmod soni_safemode;\n'
          '#[cfg(any(windows, test))]\nmod soni_tools;\n', 1),
+        # Whoever takes this app off a computer gets everything back as it was before. An update
+        # does not come along here.
+        (win, """                uninstall_printer_cmd = format!("\\"{}\\" --uninstall-remote-printer", &exe_path);
+""", """                uninstall_printer_cmd = format!(
+                    "\\"{exe_path}\\" --uninstall-remote-printer\\n    \\"{exe_path}\\" --tools-back"
+                );
+""", 1),
+        ('src/core_main.rs', """            } else if args[0] == "--uninstall-remote-printer" {
+""", """            } else if args[0] == "--tools-back" {
+                #[cfg(windows)]
+                crate::soni_tools::give_back();
+                return None;
+            } else if args[0] == "--uninstall-remote-printer" {
+""", 1),
     ]

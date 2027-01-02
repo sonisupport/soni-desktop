@@ -263,6 +263,14 @@ pub fn is_this_app(marks: &Marks) -> bool {
     any(&["soni interiors*"], &marks.makers) && any(&["soni desktop*"], &marks.products)
 }
 
+/// True for the program with which Windows shows the windows of its own Linux. Its maker uses the
+/// app for remote desktops for it, but it reaches no other computer.
+pub fn is_of_linux(known: &Known, path: &str) -> bool {
+    let path = path.to_lowercase();
+    known.tool == "microsoft-remote-desktop"
+        && (path.ends_with(r"\wsl\msrdc.exe") || path.contains("windowssubsystemforlinux"))
+}
+
 /// The tool from the console with these marks, or None.
 pub fn added_of(marks: &Marks, more: &[Added]) -> Option<Known> {
     if is_protected(&marks.makers) {
@@ -401,6 +409,22 @@ mod tests {
             let found = id(&marks(makers, products, files, services));
             assert_eq!(found.as_deref(), Some(tool), "{makers}, {products}, {files}, {services}");
         }
+    }
+
+    #[test]
+    fn soni_tools_linux_in_windows_is_none() {
+        let app = tool_of(&marks("Microsoft Corporation", "Remote Desktop", "msrdc.exe", "")).unwrap();
+        for path in [
+            r"C:\Program Files\WSL\msrdc.exe",
+            r"C:\Program Files\WindowsApps\MicrosoftCorporationII.WindowsSubsystemForLinux_2.0_x64\msrdc.exe",
+        ] {
+            assert!(is_of_linux(&app, path), "{path}");
+        }
+        for path in [r"C:\Program Files\Remote Desktop\msrdc.exe", r"C:\WSL\msrdcw.exe", "msrdc.exe", ""] {
+            assert!(!is_of_linux(&app, path), "{path}");
+        }
+        let renamed = tool_of(&marks("", "AnyDesk", "msrdc.exe", "")).unwrap();
+        assert!(!is_of_linux(&renamed, r"C:\Program Files\WSL\msrdc.exe"));
     }
 
     #[test]

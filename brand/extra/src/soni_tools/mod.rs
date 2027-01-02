@@ -32,7 +32,7 @@ mod off;
 mod work;
 
 #[cfg(windows)]
-pub use work::{hear, hurry, tell};
+pub use work::{give_back, hear, hurry, tell};
 
 use list::Added;
 use serde_derive::{Deserialize, Serialize};

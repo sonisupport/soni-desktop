@@ -257,14 +257,60 @@ fn is_in_catalog(path: &str) -> Option<bool> {
         let file = HANDLE(file.as_raw_handle());
         let into = Some(sum.as_mut_ptr());
         let summed = CryptCATAdminCalcHashFromFileHandle2(lists, file, &mut length, into, None);
-        let found = summed.ok().and_then(|_| sum.get(..length as usize)).map(|sum| {
-            let list = CryptCATAdminEnumCatalogFromHash(lists, sum, None, None);
-            if list != 0 {
-                let _ = CryptCATAdminReleaseCatalogContext(lists, list, 0);
-            }
-            list != 0
-        });
+        // Windows makes no sum of a program that has something behind its signature. Then it cannot
+        // stand in any list.
+        let sum = summed.ok().and_then(|_| sum.get(..length as usize));
+        let list = sum.map_or(0, |sum| CryptCATAdminEnumCatalogFromHash(lists, sum, None, None));
+        if list != 0 {
+            let _ = CryptCATAdminReleaseCatalogContext(lists, list, 0);
+        }
         let _ = CryptCATAdminReleaseContext(lists, 0);
-        found
+        Some(list != 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    /// Needs a real Windows.
+    #[test]
+    fn soni_tools_signatures() {
+        let folder = std::env::temp_dir().join(format!("soni-tools-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let windows = PathBuf::from(std::env::var("SystemRoot").unwrap());
+        let changed = |from: &Path, name: &str, change: &dyn Fn(&mut Vec<u8>)| {
+            let mut bytes = fs::read(from).unwrap();
+            change(&mut bytes);
+            let to = folder.join(name);
+            fs::write(&to, bytes).unwrap();
+            to
+        };
+        let own = std::env::current_exe().unwrap();
+        // One has its signature inside, the other one stands in a list of Windows.
+        let inside = windows.join("explorer.exe");
+        let listed = windows.join(r"System32\PING.EXE");
+        let mut all = vec![(inside.clone(), true), (listed.clone(), true), (own, false)];
+        for (from, name) in [(&inside, "inside"), (&listed, "listed")] {
+            let middle = |bytes: &mut Vec<u8>| {
+                let at = bytes.len() / 2;
+                bytes[at] ^= 1;
+            };
+            let longer = |bytes: &mut Vec<u8>| bytes.extend_from_slice(&[7; 64]);
+            all.push((changed(from, &format!("{name}-copy.exe"), &|_| ()), true));
+            all.push((changed(from, &format!("{name}-changed.exe"), &middle), false));
+            all.push((changed(from, &format!("{name}-longer.exe"), &longer), false));
+        }
+        let mut wrong = 0;
+        for (path, is_good) in &all {
+            let path = path.to_str().unwrap();
+            let told = is_signed(path, 1);
+            let code = verify(path, WTD_CACHE_ONLY_URL_RETRIEVAL);
+            println!("{told:?} {code:?} {path}");
+            wrong += usize::from(told != Some(*is_good));
+        }
+        fs::remove_dir_all(&folder).ok();
+        assert_eq!(wrong, 0);
     }
 }

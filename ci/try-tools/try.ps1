@@ -4,9 +4,10 @@
 #   bare     what it finds on a computer full of other programs, and what that costs
 #   tools    three tools are turned off, opened again, and allowed again
 #   back     the console cannot be reached for a while (about 14 minutes)
+#   nothing  the console does not say anything about tools any more (about 12 minutes)
 #   windows  the three ways in that Windows brings along
 #   hints    other programs that are worth a look
-param([Parameter(Mandatory)][ValidateSet('bare', 'tools', 'back', 'windows', 'hints')][string]$Part, [string]$Built = 'built', [string]$Out = 'pictures')
+param([Parameter(Mandatory)][ValidateSet('bare', 'tools', 'back', 'nothing', 'windows', 'hints')][string]$Part, [string]$Built = 'built', [string]$Out = 'pictures')
 if (-not $env:GITHUB_ACTIONS -and -not (Test-Path C:\throwaway.txt)) { throw 'Only for a throwaway Windows.' }
 $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
 New-Item -ItemType Directory -Force $Out, C:\tries | Out-Null
@@ -175,6 +176,7 @@ if ($Part -eq 'tools') {
   Get-Process AnyDesk -ErrorAction SilentlyContinue | Stop-Process -Force
   Set-Service AnyDesk -StartupType Automatic; Start-Service AnyDesk; $p = Start-Process $AnyDesk -PassThru
   Test-Until 'somebody switches the service on, and everything is off again' 90 { (Get-Start AnyDesk) -match '^4' -and -not (Test-On AnyDesk.exe) }
+  Test-Until 'the console hears that, too' 15 { Get-Events again | Where-Object { $_.tool -eq 'anydesk' } }
 
   Set-Want '{"scan": 1, "off": [], "away": 0}'
   Test-Until 'the services start as they did before' 40 { (Get-Start AnyDesk) -eq '2 delayed' -and (Get-Start tvnserver) -eq '3' -and (Test-On AnyDesk.exe '--service') }
@@ -182,20 +184,31 @@ if ($Part -eq 'tools') {
   Test-Until 'the lines and shortcuts are noted as on' 10 { (Get-Note HKLM Run Helper) -eq 2 -and (Get-Note HKLM Run32 Helper32) -eq 2 -and (Get-Note HKCU Run Meeting) -eq 2 -and (Get-Note HKLM StartupFolder AnyDesk.lnk) -eq 2 -and (Get-Note HKCU StartupFolder Meeting.lnk) -eq 2 }
   Test-Until 'the planned task is on again' 15 { (Get-Morning) -eq 'Ready' }
   Test-Until 'the report says so, too' 30 { -not @((Get-Told).off.PSObject.Properties).Count }
-  Start-Process $AnyDesk
-  Test-Never 'it may run again' 20 { -not (Test-On AnyDesk.exe) }
-
-  # Everything that is done for a tool can be undone, also when the console wants nothing any more.
-  Set-Want '{"scan": 1, "off": ["anydesk"], "away": 0}'
-  Test-Until 'it is turned off once more' 40 { (Get-Start AnyDesk) -match '^4' -and -not (Test-On AnyDesk.exe) }
-  Set-Want 'nothing'
-  Test-Until 'and everything is back when the console wants nothing' 40 { (Get-Start AnyDesk) -match '^2' -and (Test-On AnyDesk.exe '--service') -and (Get-Note HKLM Run Helper) -eq 2 }
-
   # Three minutes after the start, it is news when somebody opens a tool that may run.
-  while (((Get-Date) - $Started).TotalSeconds -lt 200) { Start-Sleep 2 }
-  Stop-Service AnyDesk; Get-Process AnyDesk -ErrorAction SilentlyContinue | Stop-Process -Force
-  Set-Want '{"scan": 1, "off": [], "away": 0}'; Start-Sleep 15; Start-Process $AnyDesk
-  Test-Until 'the console hears that somebody opened a tool that may run' 40 { Get-Events seen | Where-Object { $_.tool -eq 'anydesk' } }
+  while (((Get-Date) - $Started).TotalSeconds -lt 200 * $Slow) { Start-Sleep 2 }
+  Test-Until 'nobody has opened one of them by hand until now' 1 { -not (Get-Events seen) }
+  $p = Start-Process $AnyDesk -PassThru
+  Test-Never 'it may run again' 20 { $p.HasExited }
+  Test-Until 'the console hears that somebody opened it' 30 { Get-Events seen | Where-Object { $_.tool -eq 'anydesk' -and $_.place -eq $AnyDesk } }
+
+  # Whoever takes this app off a computer gets everything back, and no notes stay behind.
+  Set-Want '{"scan": 1, "off": ["anydesk", "teamviewer"], "away": 0}'
+  Test-Until 'both are turned off once more' 40 { (Get-Start AnyDesk) -match '^4' -and -not (Test-On AnyDesk.exe) -and (Get-Note HKCU Run Meeting) -eq 3 }
+  Stop-ScheduledTask SoniTry; Get-Process tools-try -ErrorAction SilentlyContinue | Stop-Process -Force
+  & "$T\tools-try.exe" --back | ForEach-Object { Say "      $_" }
+  Test-Until 'everything is back when this app leaves the computer' 20 { (Get-Start AnyDesk) -eq '2 delayed' -and (Test-On AnyDesk.exe '--service') -and (Get-Note HKLM Run Helper) -eq 2 -and (Get-Note HKLM StartupFolder AnyDesk.lnk) -eq 2 -and (Get-Note HKCU Run Meeting) -eq 2 }
+  Test-Until 'and there are no notes any more' 1 { -not (Test-Path HKLM:\SOFTWARE\SoniToolsTry\Tools) }
+}
+
+if ($Part -eq 'nothing') {
+  Set-Computer; Start-Service AnyDesk
+  Set-Want '{"scan": 1, "off": ["anydesk"], "away": 0}'; Start-Search 1500
+  Test-Until 'AnyDesk is off' 40 { (Get-Start AnyDesk) -match '^4' -and -not (Test-On AnyDesk.exe) }
+  Set-Want 'nothing'
+  Test-Never 'it is still off after nine minutes' 540 { (Get-Start AnyDesk) -notmatch '^4' -or (Test-On AnyDesk.exe) }
+  Test-Until 'after ten minutes everything is back' 120 { (Get-Start AnyDesk) -eq '2 delayed' -and (Test-On AnyDesk.exe '--service') -and (Get-Note HKLM Run Helper) -eq 2 -and (Get-Note HKLM StartupFolder AnyDesk.lnk) -eq 2 }
+  Start-Process $AnyDesk
+  Test-Never 'and nobody closes it' 25 { -not (Test-On AnyDesk.exe) }
 }
 
 if ($Part -eq 'back') {

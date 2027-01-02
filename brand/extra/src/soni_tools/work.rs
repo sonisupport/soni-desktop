@@ -22,7 +22,7 @@ use std::{
 const ROUND: Duration = Duration::from_secs(10);
 /// So often everything that starts with Windows is compared, even when nothing happens.
 const COMPARE: Duration = Duration::from_secs(60 * 60);
-/// And so soon again when a tool is opened.
+/// And so soon again after a tool was opened.
 const COMPARE_OPENED: Duration = Duration::from_secs(60);
 /// What did not work is tried again after so long.
 const AGAIN: Duration = Duration::from_secs(10 * 60);
@@ -32,6 +32,9 @@ const SAME: Duration = Duration::from_secs(5 * 60);
 const NEWS: Duration = Duration::from_secs(30);
 /// Check-ins are 15 seconds apart. A longer pause than this is a gap in the connection.
 const GAP: Duration = Duration::from_secs(90);
+/// When the console does not say a word about these tools for so long, this is over, and everything
+/// goes back as it was. A single answer without it can be a mistake.
+const OVER: Duration = Duration::from_secs(10 * 60);
 /// After the start and after a change of the list, all that runs is new. So long it does not count
 /// as opened by somebody.
 const QUIET: Duration = Duration::from_secs(3 * 60);
@@ -52,6 +55,8 @@ struct Desk {
     heard: Option<Instant>,
     /// Since when the console has been talking without a gap.
     steady: Option<Instant>,
+    /// And since when it has not said anything about these tools.
+    nothing: Option<Instant>,
 }
 
 static DESK: Mutex<Desk> = Mutex::new(Desk {
@@ -63,6 +68,7 @@ static DESK: Mutex<Desk> = Mutex::new(Desk {
     news: None,
     heard: None,
     steady: None,
+    nothing: None,
 });
 static WAKE: Condvar = Condvar::new();
 
@@ -92,8 +98,14 @@ pub fn hear(word: Option<&Value>) {
     begin();
     let mut desk = desk();
     let now = Instant::now();
-    if desk.steady.is_none() || desk.heard.map_or(true, |at| at.elapsed() > GAP) {
+    let is_gap = desk.heard.map_or(true, |at| at.elapsed() > GAP);
+    if desk.steady.is_none() || is_gap {
         desk.steady = Some(now);
+    }
+    if word.is_some() {
+        desk.nothing = None;
+    } else if desk.nothing.is_none() || is_gap {
+        desk.nothing = Some(now);
     }
     desk.heard = Some(now);
     let wanted = match word {
@@ -227,6 +239,8 @@ struct Worker {
     stuck: HashMap<String, Instant>,
     /// When everything that starts with Windows was compared.
     compared: Option<Instant>,
+    /// True when something that must not run was opened after that.
+    opened: bool,
     emergency: bool,
     /// The tools that somebody has opened in an emergency.
     let_run: BTreeSet<String>,
@@ -255,6 +269,7 @@ fn work() {
         wished: Vec::new(),
         stuck: HashMap::new(),
         compared: None,
+        opened: false,
         // Whoever signs in restarts this program. That must not end an emergency.
         emergency: load("Emergency").unwrap_or_default(),
         let_run: load("LetRun").unwrap_or_default(),
@@ -265,13 +280,15 @@ fn work() {
         hints: load("Hints").unwrap_or_default(),
     };
     loop {
-        let (wanted, silent, steady) = {
+        let (wanted, silent, steady, nothing) = {
             let desk = desk();
             let since = |at: Option<Instant>| at.map_or(Duration::ZERO, |at| at.elapsed());
-            (desk.wanted.clone(), since(desk.heard), since(desk.steady))
+            let wanted = desk.wanted.clone();
+            (wanted, since(desk.heard), since(desk.steady), since(desk.nothing))
         };
-        if let Some(wanted) = wanted {
-            worker.round(&wanted, silent, steady);
+        match wanted {
+            Some(wanted) => worker.round(&wanted, silent, steady),
+            None => worker.rest(nothing >= OVER && silent <= GAP),
         }
         let start = Instant::now();
         let waited = WAKE.wait_timeout(desk(), ROUND);
@@ -279,6 +296,7 @@ fn work() {
         if start.elapsed() > ROUND * 3 {
             // The computer was asleep. That does not count as silence of the console.
             desk.heard = Some(Instant::now());
+            desk.nothing = None;
         }
     }
 }
@@ -294,9 +312,6 @@ impl Worker {
             keep("Emergency", &emergency);
             log::info!("No contact to the console, so nothing is closed here: {emergency}");
         }
-        // A new wish has its turn right away, whatever did not work before.
-        let wished = std::mem::replace(&mut self.wished, wanted.off.clone());
-        self.stuck.retain(|tool, _| wished.contains(tool) == wanted.is_off(tool));
         self.put_back(wanted);
         let programs = self.eyes.programs();
         if emergency {
@@ -312,6 +327,14 @@ impl Worker {
         self.report(wanted, &programs);
     }
 
+    /// The console does not want anything here. When this is over, everything goes back as it was.
+    fn rest(&mut self, is_over: bool) {
+        self.checker = None;
+        if is_over {
+            self.put_back(&Wanted::default());
+        }
+    }
+
     /// True when something did not work only a moment ago.
     fn waits(&self, tool: &str) -> bool {
         !is_old(self.stuck.get(tool), AGAIN) && self.stuck.contains_key(tool)
@@ -319,22 +342,16 @@ impl Worker {
 
     /// Everything that was turned off and may run again.
     fn put_back(&mut self, wanted: &Wanted) {
+        // A new wish has its turn right away, whatever did not work before.
+        let wished = std::mem::replace(&mut self.wished, wanted.off.clone());
+        self.stuck.retain(|tool, _| wished.contains(tool) == wanted.is_off(tool));
         let over = |tool: &&String| !wanted.is_off(tool) && !self.waits(tool);
         let over: Vec<String> = self.off.keys().filter(over).cloned().collect();
         for tool in over {
             self.stuck.remove(&tool);
-            let mut steps = self.off.remove(&tool).unwrap_or_default();
-            steps.retain(|step| match step.undo() {
-                Ok(()) => false,
-                Err(err) => {
-                    log::warn!("{tool} is not back as it was: {step:?}: {err}");
-                    true
-                }
-            });
-            if steps.is_empty() {
-                log::info!("{tool} may run again on this computer");
-            } else {
-                self.off.insert(tool.clone(), steps);
+            let left = undo(&tool, self.off.remove(&tool).unwrap_or_default());
+            if !left.is_empty() {
+                self.off.insert(tool.clone(), left);
                 self.stuck.insert(tool, Instant::now());
             }
             keep("Off", &self.off);
@@ -367,11 +384,13 @@ impl Worker {
         let has_to = |tool: &String| {
             !self.waits(tool) && (!self.off.contains_key(tool) || self.stuck.contains_key(tool))
         };
+        let opened = self.opened || wanted.off.iter().any(|tool| runs(tool));
         let compare = !over.is_empty()
             || wanted.off.iter().any(has_to)
-            || (wanted.off.iter().any(|tool| runs(tool))
-                && is_old(self.compared.as_ref(), COMPARE_OPENED))
+            || (opened && is_old(self.compared.as_ref(), COMPARE_OPENED))
             || is_old(self.compared.as_ref(), COMPARE);
+        // Whoever opens a tool may switch it on for the next start of Windows, too.
+        self.opened = opened && !compare;
         let ways = (compare && !wanted.off.is_empty()).then(|| {
             self.compared = Some(Instant::now());
             self.eyes.ways()
@@ -398,13 +417,18 @@ impl Worker {
                 if closed.is_some() {
                     say(&format!("Soni Desktop works again, so {name} is closed now."));
                 }
-            } else if self.is_news(tool) {
-                if closed.is_some() {
-                    say(&format!(
-                        "{name} is switched off on this computer. Please use Soni Desktop.\n\n\
-                         Questions? Please ask an administrator."
-                    ));
-                }
+                continue;
+            }
+            let is_opened = closed.is_some() && self.is_news(tool);
+            if is_opened {
+                say(&format!(
+                    "{name} is switched off on this computer. Please use Soni Desktop.\n\n\
+                     Questions? Please ask an administrator."
+                ));
+            }
+            // These are two different things, so one of them does not hide the other.
+            let is_again = is_again && self.is_news(&format!("again {tool}"));
+            if is_opened || is_again {
                 self.event(Event {
                     what: if is_again { "again" } else { "closed" }.to_owned(),
                     tool: tool.clone(),
@@ -682,6 +706,37 @@ impl Worker {
             desk.report = Some(report);
             desk.news = Some(Instant::now());
         }
+    }
+}
+
+/// Undoes all this, and gives back what did not work.
+fn undo(tool: &str, mut steps: Vec<Step>) -> Vec<Step> {
+    steps.retain(|step| match step.undo() {
+        Ok(()) => false,
+        Err(err) => {
+            log::warn!("{tool} is not back as it was: {step:?}: {err}");
+            true
+        }
+    });
+    if steps.is_empty() {
+        log::info!("{tool} may run again on this computer");
+    }
+    steps
+}
+
+/// Puts everything back and forgets the notes, because this app is about to leave this computer.
+pub fn give_back() {
+    let mut off: BTreeMap<String, Vec<Step>> = load("Off").unwrap_or_default();
+    for (tool, steps) in &mut off {
+        *steps = undo(tool, std::mem::take(steps));
+    }
+    off.retain(|_, steps| !steps.is_empty());
+    if let Err(err) = look::machine().delete_subkey_all(place_of_notes()) {
+        log::info!("There are no notes about remote access tools: {err}");
+    }
+    if !off.is_empty() {
+        // That belongs to somebody who is not signed in. This app goes on with it if it comes back.
+        keep("Off", &off);
     }
 }
 
