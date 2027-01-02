@@ -114,11 +114,28 @@ function Set-Computer {
   # TeamViewer only for one person, without an installer, and once more under another name.
   Put TeamViewer.exe $Viewer; Put TeamViewer.exe $Renamed
   Set-Line "HKCU:\$now\Run" Meeting "`"$Viewer`" --tray"; New-Link "$([Environment]::GetFolderPath('Startup'))\Meeting.lnk" $Viewer ''
+  # Everybody can write names of this length, and that must not stop the search.
+  [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("$now\Run", $true).SetValue('a' * 3000, 'x')
+  # A service that cannot start, because its program is gone.
+  New-Service TeamViewer -BinaryPathName "`"$env:ProgramFiles\TeamViewer\TeamViewer_Service.exe`"" -DisplayName TeamViewer -StartupType Automatic | Out-Null
+  # A program on another computer. Nobody may hear there that this search runs, so its file stays closed.
+  Put TeamViewer.exe C:\elsewhere\Report.exe; New-SmbShare -Name elsewhere -Path C:\elsewhere -ReadAccess Everyone -ErrorAction SilentlyContinue | Out-Null
+  Set-Line "HKCU:\$now\Run" Report '\\localhost\elsewhere\Report.exe'
   # Programs that nobody may touch.
   Put Harmless.exe $Harmless; Put Acme.exe $Acme; Put SoniDesktop.exe $Own
+  (Get-Item $Harmless).LastWriteTime = (Get-Date).AddHours(-1)
   New-Service SomeTool -BinaryPathName "`"$Harmless`" --service" -DisplayName 'Some Tool' -StartupType Automatic | Out-Null
   New-Service SoniDesktop -BinaryPathName "`"$Own`" --service" -DisplayName 'Soni Desktop Service' -StartupType Automatic | Out-Null
   Set-Line "HKLM:\$now\Run" Tool $Harmless; Set-Line "HKLM:\$now\Run" SoniDesktop "`"$Own`" --tray"
+}
+# Somebody who has a folder on this computer and is not signed in. Gives back the number of this person.
+function New-Person([string]$Name) {
+  net.exe user $Name "$((New-Guid).ToString('N').Substring(0, 9))aA1!" /add | Out-Null
+  $sid = (New-Object Security.Principal.NTAccount $Name).Translate([Security.Principal.SecurityIdentifier]).Value
+  Add-Type -Namespace Soni -Name Profiles -MemberDefinition '[DllImport("userenv.dll", CharSet = CharSet.Unicode)] public static extern int CreateProfile(string sid, string name, System.Text.StringBuilder path, uint size);'
+  $path = New-Object Text.StringBuilder 260; $code = [Soni.Profiles]::CreateProfile($sid, $Name, $path, 260)
+  Say "      a second person: $code, $path"
+  $sid
 }
 function Get-Morning { (Get-ScheduledTask -TaskPath '\Somebody\' -TaskName Morning).State }
 function Wait-Report([int]$Seconds = 240) { Test-Until 'the report is there' $Seconds { (Get-Told).at }; Show-Report }
@@ -150,10 +167,11 @@ if ($Part -eq 'tools') {
   Test-Until 'TeamViewer is found under its own name and under another' 5 { $f = Get-Find teamviewer; $f.state -eq 'running' -and $f.auto -and $f.places -contains $Viewer -and $f.places -contains $Renamed }
   Test-Until 'TightVNC is found, and does not run' 5 { $f = Get-Find tightvnc; $f -and $f.state -ne 'running' -and $f.auto }
   Test-Until 'one only sounds like such a tool' 5 { (Get-Find other | Where-Object { $_.name -match 'Acme' }).state -eq 'running' }
+  if (Test-Path \\localhost\elsewhere\Report.exe) { Test-Until 'nothing was opened on another computer' 1 { -not ((Get-Told).finds | Where-Object { "$($_.places)" -like '*\\localhost*' }) } } else { Say '      no other computer here' }
   Test-Until 'nobody hears about the others' 1 { -not ((Get-Told).finds | Where-Object { "$($_.name) $($_.places)" -match 'Some Tool|SoniDesktop' }) }
 
   Set-Want '{"scan": 1, "off": ["anydesk", "teamviewer", "tightvnc"], "away": 0}'
-  Test-Until 'the services do not start any more' 30 { (Get-Start AnyDesk) -match '^4' -and (Get-Start tvnserver) -eq '4' }
+  Test-Until 'the services do not start any more' 30 { (Get-Start AnyDesk) -match '^4' -and (Get-Start tvnserver) -eq '4' -and (Get-Start TeamViewer) -eq '4' }
   Test-Until 'none of the three runs' 30 { -not (Test-On AnyDesk.exe) -and -not (Test-On TeamViewer.exe) -and -not (Test-On 'Invoice 2026.exe') }
   Test-Until 'the lines that start them are noted as off' 5 { (Get-Note HKLM Run Helper) -eq 3 -and (Get-Note HKLM Run32 Helper32) -eq 3 -and (Get-Note HKCU Run Meeting) -eq 3 }
   Test-Until 'the shortcuts are noted as off' 5 { (Get-Note HKLM StartupFolder AnyDesk.lnk) -eq 3 -and (Get-Note HKCU StartupFolder Meeting.lnk) -eq 3 }
@@ -181,6 +199,7 @@ if ($Part -eq 'tools') {
   Set-Want '{"scan": 1, "off": [], "away": 0}'
   Test-Until 'the services start as they did before' 40 { (Get-Start AnyDesk) -eq '2 delayed' -and (Get-Start tvnserver) -eq '3' -and (Test-On AnyDesk.exe '--service') }
   Say "      AnyDesk's service: $(Get-Start AnyDesk)"
+  Test-Until 'also the one that cannot run right now' 10 { (Get-Start TeamViewer) -eq '2' }
   Test-Until 'the lines and shortcuts are noted as on' 10 { (Get-Note HKLM Run Helper) -eq 2 -and (Get-Note HKLM Run32 Helper32) -eq 2 -and (Get-Note HKCU Run Meeting) -eq 2 -and (Get-Note HKLM StartupFolder AnyDesk.lnk) -eq 2 -and (Get-Note HKCU StartupFolder Meeting.lnk) -eq 2 }
   Test-Until 'the planned task is on again' 15 { (Get-Morning) -eq 'Ready' }
   Test-Until 'the report says so, too' 30 { -not @((Get-Told).off.PSObject.Properties).Count }
@@ -191,13 +210,28 @@ if ($Part -eq 'tools') {
   Test-Never 'it may run again' 20 { $p.HasExited }
   Test-Until 'the console hears that somebody opened it' 30 { Get-Events seen | Where-Object { $_.tool -eq 'anydesk' -and $_.place -eq $AnyDesk } }
 
+  # An administrator describes a tool so that something else fits, and corrects it.
+  Set-Want '{"scan": 1, "off": ["own-1"], "away": 0, "more": [{"id": "own-1", "name": "My tool", "files": ["harmless.exe"]}]}'
+  Test-Until 'a wrong description turns off the wrong program' 40 { (Get-Start SomeTool) -eq '4' -and (Get-Note HKLM Run Tool) -eq 3 -and -not (Test-On Harmless.exe) }
+  Set-Want '{"scan": 1, "off": ["own-1"], "away": 0, "more": [{"id": "own-1", "name": "My tool", "files": ["harmful.exe"]}]}'
+  Test-Until 'the right one gives it back' 40 { (Get-Start SomeTool) -eq '2' -and (Get-Note HKLM Run Tool) -eq 2 -and (Test-On Harmless.exe '--service') }
+
   # Whoever takes this app off a computer gets everything back, and no notes stay behind.
+  $sid = New-Person somebody; $theirs = "Registry::HKEY_USERS\$sid"; $hive = "$env:SystemDrive\Users\somebody\NTUSER.DAT"
+  $note = { $k = Get-Item "$theirs\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" -ErrorAction SilentlyContinue; if ($k) { $v = $k.GetValue('Meeting'); $k.Close(); if ($v) { $v[0] } } }
+  reg.exe load "HKU\$sid" $hive | Out-Null; reg.exe add "HKU\$sid\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" /v Meeting /d $Viewer /f | Out-Null
   Set-Want '{"scan": 1, "off": ["anydesk", "teamviewer"], "away": 0}'
   Test-Until 'both are turned off once more' 40 { (Get-Start AnyDesk) -match '^4' -and -not (Test-On AnyDesk.exe) -and (Get-Note HKCU Run Meeting) -eq 3 }
+  Test-Until 'for a second person, too' 10 { (& $note) -eq 3 }
+  for ($n = 0; $n -lt 20 -and (Test-Path $theirs); $n++) { [gc]::Collect(); [gc]::WaitForPendingFinalizers(); reg.exe unload "HKU\$sid" 2>$null | Out-Null; Start-Sleep -Milliseconds 500 }
+  Test-Until 'who is not signed in any more' 1 { -not (Test-Path $theirs) }
   Stop-ScheduledTask SoniTry; Get-Process tools-try -ErrorAction SilentlyContinue | Stop-Process -Force
   & "$T\tools-try.exe" --back | ForEach-Object { Say "      $_" }
   Test-Until 'everything is back when this app leaves the computer' 20 { (Get-Start AnyDesk) -eq '2 delayed' -and (Test-On AnyDesk.exe '--service') -and (Get-Note HKLM Run Helper) -eq 2 -and (Get-Note HKLM StartupFolder AnyDesk.lnk) -eq 2 -and (Get-Note HKCU Run Meeting) -eq 2 }
   Test-Until 'and there are no notes any more' 1 { -not (Test-Path HKLM:\SOFTWARE\SoniToolsTry\Tools) }
+  Test-Until "the second person's registry is closed again" 1 { -not (Test-Path $theirs) }
+  reg.exe load "HKU\$sid" $hive | Out-Null
+  Test-Until 'and nothing is off in it' 1 { (& $note) -eq 2 }
 }
 
 if ($Part -eq 'nothing') {
@@ -226,6 +260,17 @@ if ($Part -eq 'back') {
   Test-Until 'a message tells the person why' 15 { $script:box = Get-Window '^Soni Desktop$' | Select-Object -First 1; $box }
   if ($box) { Say "      it says: $(Get-Words $box)"; Save-Screen 'message' }
   Test-Until 'and the service is off' 15 { (Get-Start AnyDesk) -match '^4' }
+
+  # Windows starts again while the console is away once more. Then the service stands still.
+  Set-Want 'silent'; Start-Sleep 75; Start-Process $AnyDesk
+  Test-Until "AnyDesk's service runs once more" 40 { Test-On AnyDesk.exe '--service' }
+  Stop-ScheduledTask SoniTry; Get-Process tools-try, AnyDesk -ErrorAction SilentlyContinue | Stop-Process -Force
+  Test-Until 'everything is closed' 20 { -not (Test-On AnyDesk.exe) -and -not (Test-On tools-try.exe) -and (Get-Service AnyDesk).Status -eq 'Stopped' }
+  Start-Search 600
+  Test-Never 'nothing starts by itself' 15 { Test-On AnyDesk.exe }
+  Start-Process $AnyDesk
+  Test-Until 'whoever opens it has a working service again' 40 { Test-On AnyDesk.exe '--service' }
+  Test-Never 'and it stays open' 20 { -not (Test-On AnyDesk.exe '--service') }
 }
 
 if ($Part -eq 'windows') {

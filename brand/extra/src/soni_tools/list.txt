@@ -16,7 +16,7 @@ ultravnc | UltraVNC | uvnc bvba* | ultravnc*; uvnc*; pchelpware* | ultravnc*; uv
 remote-ripple | Remote Ripple | | remote ripple* | remoteripple* | remoteripple*
 tightvnc | TightVNC | glavsoft* | tightvnc* | tightvnc*; tvnserver.exe; tvnviewer.exe | tvnserver
 tigervnc | TigerVNC | tigervnc* | tigervnc* | tigervnc*; winvnc4.exe | tigervnc*; winvnc4
-vnc | VNC | | *vnc* | *vnc*.exe; *vnc*.msi | *vnc*
+vnc | VNC | | vnc*; * vnc*; *vnc; *vnc *; *vnc-*; *vncserver*; *vncviewer* | vnc*.exe; winvnc*.exe; *vnc.exe; *vnc-*.exe; *vnc_*.exe; *vncserver*.exe; *vncviewer*.exe; *vncconfig*.exe; *vnc*.msi | vnc*; * vnc*; *vnc; *vnc *; *vnc-*; *vnc_*; *vncserver*; winvnc*
 
 screenconnect | ScreenConnect | | screenconnect*; connectwise control* | screenconnect*; connectwisecontrol*; connectwisechat*; remote workforce client.exe | screenconnect*
 connectwise | ConnectWise | connectwise*; labtech* | connectwise*; labtech* | ltsvc.exe; ltsvcmon.exe; lttray.exe; saazapsc.exe; connectwise* | ltservice; ltsvcmon; connectwise*

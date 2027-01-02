@@ -4,6 +4,25 @@
 /// What can start, by the end of its name.
 const PROGRAMS: &[&str] = &[".exe", ".com", ".bat", ".cmd", ".msi"];
 
+/// Everybody can write into some of the lists that are read here, and that must not keep this app
+/// busy. So this is the most of a line, of the programs in it, and of the paths in a shortcut.
+const MOST_LETTERS: usize = 4096;
+const MOST_PROGRAMS: usize = 20;
+const MOST_PATHS: usize = 200;
+/// Windows itself allows no more in one task.
+const MOST_COMMANDS: usize = 32;
+
+/// The entries of one of Windows' lists, without those that cannot be read. A broken list can answer
+/// with an error for ever, so a hundred in a row are its end.
+pub fn good<T, E>(list: impl Iterator<Item = Result<T, E>>) -> impl Iterator<Item = T> {
+    let mut bad = 0;
+    list.take_while(move |one| {
+        bad = if one.is_ok() { 0 } else { bad + 1 };
+        bad < 100
+    })
+    .flatten()
+}
+
 /// The last part of a path.
 pub fn file_name(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
@@ -37,9 +56,10 @@ fn start_of_path(text: &str) -> Option<usize> {
 /// wrong place or none at all, so this looks for the names of programs instead.
 pub fn programs_in(command: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
-    for part in command.split('"') {
+    let end = command.char_indices().nth(MOST_LETTERS).map_or(command.len(), |(at, _)| at);
+    for part in command.get(..end).unwrap_or_default().split('"') {
         let mut rest = part;
-        while let Some(end) = end_of_program(rest) {
+        while let Some(end) = end_of_program(rest).filter(|_| found.len() < MOST_PROGRAMS) {
             let (one, after) = rest.split_at(end);
             let one = start_of_path(one).and_then(|at| one.get(at..)).unwrap_or(one);
             let one = one.trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '\''));
@@ -69,6 +89,7 @@ pub fn is_remover(name: &str, command: &str) -> bool {
 /// The programs in a shortcut. It has their paths as plain text, in one or in two bytes a letter.
 pub fn programs_in_shortcut(bytes: &[u8]) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
+    let mut paths = 0;
     for wide in [false, true] {
         let step = if wide { 2 } else { 1 };
         let letter = |at: usize| -> Option<u16> {
@@ -84,6 +105,10 @@ pub fn programs_in_shortcut(bytes: &[u8]) -> Vec<String> {
                 || !is(at + 2 * step, b'\\')
             {
                 continue;
+            }
+            paths += 1;
+            if paths > MOST_PATHS || found.len() >= MOST_PROGRAMS {
+                return found;
             }
             let letters = (at..).step_by(step).map_while(letter);
             let path: Vec<u16> = letters.take_while(|c| *c >= 0x20).take(1000).collect();
@@ -159,6 +184,7 @@ pub fn task_in(text: &str) -> Task {
             first(settings, "Enabled").map_or(true, |on| !on.eq_ignore_ascii_case("false"))
         }),
         commands: inside(text, "Exec")
+            .take(MOST_COMMANDS)
             .map(|one| {
                 let command = first(one, "Command").unwrap_or_default();
                 let words = first(one, "Arguments").unwrap_or_default();
@@ -319,6 +345,24 @@ mod tests {
         for odd in ["", "<", "<Exec>", "<Exec><Command>", "<Exec/>", "<Exec", "</Exec>", "<<<>>>"] {
             assert_eq!(task_in(odd).commands.len(), 0, "{odd}");
         }
+    }
+
+    #[test]
+    fn soni_tools_read_no_more_than_needed() {
+        // A broken list answers with an error for ever.
+        let broken = (0..).map(|n| if n < 3 { Ok(n) } else { Err(()) });
+        assert_eq!(good(broken).collect::<Vec<i32>>(), [0, 1, 2]);
+        let holes = (0..1000).map(|n| if n % 3 == 0 { Ok(n) } else { Err(()) });
+        assert_eq!(good(holes).count(), 334);
+
+        let many: String = (0..100).map(|n| format!("C:\\{n}.exe ")).collect();
+        assert_eq!(programs_in(&many).len(), MOST_PROGRAMS);
+        assert_eq!(programs_in_shortcut(many.as_bytes()).len(), MOST_PROGRAMS);
+        let late = format!("{}C:\\late.exe", "é ".repeat(MOST_LETTERS));
+        assert!(programs_in(&late).is_empty());
+        assert!(programs_in_shortcut("C:\\".repeat(80_000).as_bytes()).is_empty());
+        let tasks = "<Exec><Command>a.exe</Command></Exec>".repeat(50);
+        assert_eq!(task_in(&tasks).commands.len(), MOST_COMMANDS);
     }
 
     #[test]

@@ -9,7 +9,10 @@ use super::{
 };
 use hbb_common::{bail, log, ResultType};
 use serde_derive::{Deserialize, Serialize};
-use std::time::{Duration, Instant};
+use std::{
+    io::{self, ErrorKind},
+    time::{Duration, Instant},
+};
 use windows::{
     core::{Error, HSTRING, PCWSTR},
     Win32::{
@@ -85,6 +88,30 @@ impl Step {
         }
     }
 
+    /// True when this is what was switched off here.
+    pub fn is_of(&self, what: &What) -> bool {
+        match (self, what) {
+            (Self::Service { name: a, .. }, What::Service { name: b, .. })
+            | (Self::Task { name: a }, What::Task { name: b, .. }) => a.eq_ignore_ascii_case(b),
+            (Self::Start { note: a, name: x, .. }, What::Start { note: b, name: y, .. }) => {
+                a == b && x == y
+            }
+            _ => false,
+        }
+    }
+
+    /// The number of the person to whom this belongs, when it is not about everybody.
+    pub fn person(&self) -> Option<&str> {
+        match self {
+            Self::Start {
+                everybody: false,
+                note,
+                ..
+            } => note.split('\\').next(),
+            _ => None,
+        }
+    }
+
     /// What is still on. `ways` is everything through which programs start on this computer.
     pub fn open(tool: &str, ways: &[Trace]) -> Vec<Self> {
         let switch = |key: &str, value: &str, off: u32| {
@@ -111,7 +138,7 @@ impl Step {
     fn close(what: &What) -> Option<Self> {
         match what {
             What::Service { name, .. } => {
-                let (start, delayed) = start_of(name)?;
+                let (start, delayed) = start_of(name).ok().flatten()?;
                 (start != SERVICE_DISABLED.0).then(|| Self::Service {
                     name: name.clone(),
                     start,
@@ -124,13 +151,17 @@ impl Step {
                 name,
                 on: true,
             } if !note.is_empty() => {
-                let notes = root(*everybody).open_subkey(note);
-                let was = notes.and_then(|notes| notes.get_raw_value(name)).ok();
+                let was = match look::note_of(*everybody, note, name) {
+                    Ok(was) => Some(read::to_hex(&was)),
+                    Err(err) if err.kind() == ErrorKind::NotFound => None,
+                    // Nobody could put that back, so it stays as it is.
+                    Err(_) => return None,
+                };
                 Some(Self::Start {
                     everybody: *everybody,
                     note: note.clone(),
                     name: name.clone(),
-                    was: was.map(|was| read::to_hex(&was.bytes)),
+                    was,
                 })
             }
             What::Task { name, on: true } => Some(Self::Task { name: name.clone() }),
@@ -174,7 +205,7 @@ impl Step {
                 start,
                 delayed,
             } => {
-                let Some((now, _)) = start_of(name) else {
+                let Some((now, _)) = start_of(name)? else {
                     // It was uninstalled in the meantime.
                     return Ok(());
                 };
@@ -184,13 +215,16 @@ impl Step {
                     Service::open(name, SERVICE_CHANGE_CONFIG)?.set(start)?;
                 }
                 // Windows can forget this part while a service is switched off.
-                if start_of(name).map_or(false, |(_, now)| now != delayed) {
+                if start_of(name)?.map_or(false, |(_, now)| now != delayed) {
                     Service::open(name, SERVICE_CHANGE_CONFIG)?.set_delayed(delayed)?;
                 }
-                match start {
-                    SERVICE_AUTO_START => start_service(name),
-                    _ => Ok(()),
+                if start == SERVICE_AUTO_START {
+                    // It starts with Windows again, whether this works right now or not.
+                    if let Err(err) = start_service(name) {
+                        log::info!("The service {name} did not start right away: {err}");
+                    }
                 }
+                Ok(())
             }
             Self::Start {
                 everybody,
@@ -202,11 +236,14 @@ impl Step {
                     // This person is gone for good.
                     return Ok(());
                 }
-                let notes = root(*everybody).open_subkey(note);
-                let now = notes.and_then(|notes| notes.get_raw_value(name));
-                if now.map_or(true, |now| read::may_start(&now.bytes)) {
+                match look::note_of(*everybody, note, name) {
+                    Ok(now) if !read::may_start(&now) => {}
                     // Somebody has switched it on by hand.
-                    return Ok(());
+                    Ok(_) => return Ok(()),
+                    Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
+                    // Or has put something else there.
+                    Err(err) if err.raw_os_error() == Some(look::TOO_LONG) => return Ok(()),
+                    Err(err) => return Err(err.into()),
                 }
                 // A note for "on" has no time in it.
                 let on = [vec![2], vec![0; 11]].concat();
@@ -215,8 +252,8 @@ impl Step {
             }
             Self::Task { name } => {
                 match run("schtasks.exe", &["/Change", "/TN", name, "/ENABLE"]) {
-                    Err(err) if run("schtasks.exe", &["/Query", "/TN", name]).is_ok() => Err(err),
-                    // Done, or the task is gone.
+                    Err(err) if !look::is_task_gone(name) => Err(err),
+                    // Done, or somebody has taken the task off this computer.
                     _ => Ok(()),
                 }
             }
@@ -242,10 +279,39 @@ fn is_signed_in(note: &str) -> ResultType<bool> {
     if users().open_subkey(person).is_ok() {
         return Ok(true);
     }
-    if look::profiles().iter().any(|(known, _)| known == person) {
-        bail!("this person is not signed in");
+    match machine().open_subkey(format!(r"{}\{person}", look::PROFILES)) {
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(false),
+        _ => bail!("this person is not signed in"),
     }
-    Ok(false)
+}
+
+/// The registry of somebody who is not signed in. It is open as long as this is there.
+pub struct Person(String);
+
+impl Person {
+    pub fn open(number: &str) -> ResultType<Self> {
+        let folder = look::profiles().into_iter().find(|(known, _)| known == number);
+        let Some((_, folder)) = folder else {
+            bail!("this person has no folder here");
+        };
+        let place = format!(r"HKU\{number}");
+        let file = folder.join("NTUSER.DAT").to_string_lossy().into_owned();
+        run("reg.exe", &["load", &place, &file])?;
+        Ok(Self(place))
+    }
+}
+
+impl Drop for Person {
+    fn drop(&mut self) {
+        // Right after a change, Windows sometimes needs a moment.
+        for _ in 0..10 {
+            if run("reg.exe", &["unload", &self.0]).is_ok() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        log::warn!("The registry of a person stays open until Windows starts again");
+    }
 }
 
 fn write_note(everybody: bool, note: &str, name: &str, bytes: Vec<u8>) -> ResultType<()> {
@@ -257,12 +323,18 @@ fn write_note(everybody: bool, note: &str, name: &str, bytes: Vec<u8>) -> Result
     Ok(notes.set_raw_value(name, &value)?)
 }
 
-/// How a service starts, and whether it waits a little after the start of Windows.
-fn start_of(name: &str) -> Option<(u32, bool)> {
-    let key = format!(r"SYSTEM\CurrentControlSet\Services\{name}");
-    let key = machine().open_subkey(key).ok()?;
-    let delayed = key.get_value::<u32, _>("DelayedAutostart").unwrap_or_default();
-    Some((key.get_value("Start").ok()?, delayed != 0))
+/// How a service starts, and whether it waits a little after the start of Windows. None when there
+/// is no such service any more.
+fn start_of(name: &str) -> ResultType<Option<(u32, bool)>> {
+    let ask = || -> io::Result<(u32, bool)> {
+        let key = machine().open_subkey(format!(r"SYSTEM\CurrentControlSet\Services\{name}"))?;
+        let delayed = key.get_value::<u32, _>("DelayedAutostart").unwrap_or_default();
+        Ok((key.get_value("Start")?, delayed != 0))
+    };
+    match ask() {
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
+        start => Ok(Some(start?)),
+    }
 }
 
 struct Service(SC_HANDLE);

@@ -56,6 +56,7 @@ Trimble Inc. | SketchUp Pro 2024 | SketchUp.exe; LayOut.exe |
 2020 Technologies Inc. | 2020 Design Live | 2020Design.exe |
 Chief Architect, Inc. | Chief Architect Premier X16 | Chief Architect Premier X16.exe |
 Logitech, Inc. | Logi Options+ | logioptionsplus.exe; logioptionsplus_agent.exe | LogiOptionsPlusService
+https://tortoisesvn.net | TortoiseSVN; TortoiseSVN status cache | TSVNCache.exe; TortoiseProc.exe |
 TechSmith Corporation | Snagit 2024 | Snagit32.exe; SnagitEditor.exe | TechSmith Uploader Service
 ToDesktop, Inc. | ToDesktop Builder | ToDesktop Builder.exe |
 Oracle Corporation | Java 8 Update 401 | javaw.exe; java.exe; jusched.exe |

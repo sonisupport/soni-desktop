@@ -83,6 +83,20 @@ fn table(kind: u32) -> Vec<u32> {
     Vec::new()
 }
 
+/// True for a path on one of this computer's own drives. Everybody can name another computer in the
+/// lists of Windows, and whoever asks for a file there shows that computer who is asking.
+pub fn is_here(path: &str) -> bool {
+    let [drive, b':', b'\\' | b'/', ..] = path.as_bytes() else {
+        return false;
+    };
+    if !drive.is_ascii_alphabetic() {
+        return false;
+    }
+    let drive = format!(r"{}:\", *drive as char);
+    // What can be unplugged, hard disks, CDs, and drives in the memory.
+    matches!(unsafe { GetDriveTypeW(&HSTRING::from(drive)) }, 2 | 3 | 5 | 6)
+}
+
 /// True for a USB stick, a hard disk with a USB cable, and a CD. `drive` is such as `e:\`.
 pub fn is_plugged_in(drive: &str) -> bool {
     const REMOVABLE: u32 = 2;

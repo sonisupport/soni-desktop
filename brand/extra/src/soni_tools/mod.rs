@@ -70,6 +70,8 @@ struct Wanted {
 impl Wanted {
     /// None when it makes no sense. Then everything stays as it is.
     fn read(word: &Value, known: impl Fn(&str) -> bool) -> Option<Self> {
+        // Without this list it is a slip, and a slip must not turn anything on again.
+        word.get("off").filter(|off| off.is_array())?;
         let mut wanted: Self = serde_json::from_value(word.clone()).ok()?;
         let mut ids = HashSet::new();
         wanted.more.retain(|one| one.is_fine() && ids.insert(one.id.clone()));
@@ -192,17 +194,22 @@ mod tests {
         assert_eq!(wanted.off, ["anydesk", "teamviewer"]);
         assert!(wanted.is_off("anydesk") && !wanted.is_off("explorer"));
         assert!(!wanted.hints && wanted.more.is_empty());
-        assert_eq!(Wanted::read(&json!({}), known), Some(Wanted::default()));
+        assert_eq!(Wanted::read(&json!({"off": []}), known), Some(Wanted::default()));
         // What makes no sense must not turn anything on or off.
         for odd in [
             json!(null),
             json!(3),
+            json!({}),
+            json!([]),
+            json!({"scan": 1}),
+            json!({"off": null}),
+            json!({"off": {}}),
             json!({"off": "anydesk"}),
             json!({"off": [1]}),
-            json!({"scan": -1}),
-            json!({"more": {"id": "own-1"}}),
-            json!({"more": [{"id": "own-1", "name": "Fast Support", "files": "fast*.exe"}]}),
-            json!({"hints": 1}),
+            json!({"off": [], "scan": -1}),
+            json!({"off": [], "more": {"id": "own-1"}}),
+            json!({"off": [], "more": [{"id": "own-1", "name": "Fast Support", "files": "fast*.exe"}]}),
+            json!({"off": [], "hints": 1}),
         ] {
             assert_eq!(Wanted::read(&odd, known), None, "{odd}");
         }
