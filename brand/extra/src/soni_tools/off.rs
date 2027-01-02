@@ -18,7 +18,7 @@ use windows::{
     Win32::{
         Foundation::{
             ERROR_INVALID_PARAMETER, ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_DOES_NOT_EXIST,
-            ERROR_SERVICE_NOT_ACTIVE, WIN32_ERROR,
+            ERROR_SERVICE_NOT_ACTIVE, WAIT_OBJECT_0, WIN32_ERROR,
         },
         System::{
             RemoteDesktop::{WTSGetActiveConsoleSessionId, WTSSendMessageW},
@@ -32,7 +32,10 @@ use windows::{
                 SERVICE_START, SERVICE_START_TYPE, SERVICE_STATUS, SERVICE_STOP, SERVICE_STOPPED,
             },
             SystemInformation::GetSystemTimeAsFileTime,
-            Threading::{TerminateProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE},
+            Threading::{
+                TerminateProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION,
+                PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+            },
         },
         UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MESSAGEBOX_RESULT},
     },
@@ -41,6 +44,8 @@ use winreg::{enums::RegType, RegValue};
 
 /// So long a service may take to stop.
 const STOPS: Duration = Duration::from_secs(15);
+/// And a program that is on its way out already.
+const ENDS: Duration = Duration::from_secs(5);
 
 /// One change on this computer, with all that it takes to undo it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -445,9 +450,9 @@ pub fn let_run(steps: &[Step]) {
     }
 }
 
-/// Ends a running program. False when it was gone already.
+/// Ends a running program. False when it was gone already, or goes by itself.
 pub fn end(program: &Program) -> ResultType<bool> {
-    let rights = PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION;
+    let rights = PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
     let opened = match Opened::new(program.pid, rights) {
         Err(err) if is(&err, ERROR_INVALID_PARAMETER) => return Ok(false),
         opened => opened?,
@@ -456,7 +461,12 @@ pub fn end(program: &Program) -> ResultType<bool> {
     if opened.path().unwrap_or_default() != program.trace.place {
         return Ok(false);
     }
-    unsafe { TerminateProcess(opened.0, 1) }?;
+    if let Err(err) = unsafe { TerminateProcess(opened.0, 1) } {
+        // Windows also says "access denied" when a program is ending right now, like the one
+        // behind a service that has just stopped.
+        let state = unsafe { WaitForSingleObject(opened.0, ENDS.as_millis() as u32) };
+        return if state == WAIT_OBJECT_0 { Ok(false) } else { Err(err.into()) };
+    }
     Ok(true)
 }
 

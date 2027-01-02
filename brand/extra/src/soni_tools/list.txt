@@ -16,7 +16,7 @@ ultravnc | UltraVNC | uvnc bvba* | ultravnc*; uvnc*; pchelpware* | ultravnc*; uv
 remote-ripple | Remote Ripple | | remote ripple* | remoteripple* | remoteripple*
 tightvnc | TightVNC | glavsoft* | tightvnc* | tightvnc*; tvnserver.exe; tvnviewer.exe | tvnserver
 tigervnc | TigerVNC | tigervnc* | tigervnc* | tigervnc*; winvnc4.exe | tigervnc*; winvnc4
-vnc | VNC | | vnc*; * vnc*; *vnc; *vnc *; *vnc-*; *vncserver*; *vncviewer* | vnc*.exe; winvnc*.exe; *vnc.exe; *vnc-*.exe; *vnc_*.exe; *vncserver*.exe; *vncviewer*.exe; *vncconfig*.exe; *vnc*.msi | vnc*; * vnc*; *vnc; *vnc *; *vnc-*; *vnc_*; *vncserver*; winvnc*
+vnc | VNC | | vnc*; * vnc*; *vnc; *vnc *; *vnc-*; *vncserver*; *vncviewer* | vnc*.exe; winvnc*.exe; *vnc.exe; *vnc-*.exe; *vnc_*.exe; *vncserver*.exe; *vncviewer*.exe; *vncconfig*.exe; vnc*.msi; *vnc.msi; *vnc-*.msi; *vnc_*.msi; *-vnc*.msi; *_vnc*.msi | vnc*; * vnc*; *vnc; *vnc *; *vnc-*; *vnc_*; *vncserver*; winvnc*
 
 screenconnect | ScreenConnect | | screenconnect*; connectwise control* | screenconnect*; connectwisecontrol*; connectwisechat*; remote workforce client.exe | screenconnect*
 connectwise | ConnectWise | connectwise*; labtech* | connectwise*; labtech* | ltsvc.exe; ltsvcmon.exe; lttray.exe; saazapsc.exe; connectwise* | ltservice; ltsvcmon; connectwise*
@@ -43,7 +43,8 @@ atera | Atera | atera* | atera* | ateraagent*; agentpackage*.exe; alphaagent.exe
 ninjaone | NinjaOne | ninjaone*; ninjarmm* | ninjaone*; ninjarmm*; ninja remote* | ninjarmm*; ninjaone*; ncstreamer*.exe | ninjarmm*; ninjaone*; ncstreamer*
 action1 | Action1 | action1* | action1* | action1_* | a1agent
 tactical-rmm | Tactical RMM | amidaware* | tactical rmm*; tacticalrmm* | tacticalrmm*; tacticalagent* | tacticalrmm*; tacticalagent*
-kaseya | Kaseya | kaseya* | kaseya*; pulseway*; pc monitor agent* | agentmon.exe; kausrtsk.exe; kaupdhlp.exe; pcmonitorsrv.exe; pcmonitormanager.exe; pulseway* | kaseya*; pulseway*; pc monitor
+pulseway | Pulseway | mmsoft design* | pulseway*; pc monitor agent* | pcmonitorsrv.exe; pcmonitormanager.exe; pcmontask.exe; pcmonusertask.exe; pulseway* | pulseway*; pc monitor
+kaseya | Kaseya | kaseya* | kaseya* | agentmon.exe; kausrtsk.exe; kaupdhlp.exe | kaseya*
 datto-rmm | Datto RMM | | datto rmm*; centrastage* | cagservice.exe; aemagent.exe; datto_rmm* | cagservice
 n-able | N-able | | advanced monitoring agent*; take control agent*; *n-able take control*; *solarwinds take control*; *msp anywhere*; beanywhere*; basupport* | basup*.exe; baseclient.exe; agent_*_rw.exe | advanced monitoring agent*; basupport*; basupsrvc*
 syncro | Syncro | servably* | syncro; syncrolive*; syncro live* | syncro.*.exe; syncrosetup*.exe; syncrolive.*.exe; kabuto.*.exe; kabutosetup*.exe | syncro; syncrolive*; kabuto*

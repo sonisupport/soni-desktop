@@ -623,7 +623,8 @@ impl Worker {
                 Err(err) => {
                     let before = self.stuck.insert(tool.to_owned(), Instant::now());
                     if before.is_none() {
-                        log::warn!("{} does not close: {err}", program.trace.place);
+                        let Trace { name, place, .. } = &program.trace;
+                        log::warn!("{name} does not close: {err} ({place})");
                     }
                 }
             }
@@ -779,11 +780,18 @@ impl Worker {
         let running = programs.iter().map(|program| &program.trace);
         let traces = last.traces.iter().chain(running);
         let traces = traces.filter(|trace| is_find(trace) && !is_over(&trace.tool));
+        let mut finds = finds::finds(traces, &last.visits);
+        for find in &mut finds {
+            // The last search can be from before it was turned off.
+            if find["tool"].as_str().and_then(|tool| off.get(tool)) == Some(&"done") {
+                find["auto"] = json!(false);
+            }
+        }
         let mut report = json!({
             "scan": last.scan,
             "at": last.at,
             "whole": last.whole,
-            "finds": finds::finds(traces, &last.visits),
+            "finds": finds,
             "windows": windows,
             "off": off,
         });
