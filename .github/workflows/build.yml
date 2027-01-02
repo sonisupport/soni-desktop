@@ -6,7 +6,7 @@ on:
       only:
         description: "What to build"
         type: choice
-        options: [all, windows, mac, phones, android, iphone]
+        options: [all, windows, mac, linux, phones, android, iphone]
         default: all
       build:
         description: "Build number, only for a test of the updates (12 digits)"
@@ -349,6 +349,59 @@ jobs:
         with: { name: "soni-desktop-mac-${{ matrix.chip }}", path: out, if-no-files-found: error, retention-days: 30 }
       - name: Look for old names
         run: bash kit/ci/check-name.sh src/flutter/build/macos/Build/Products/Release/SoniDesktop.app
+
+  # The app for Linux. Two containers work side by side: a newer one makes the glue code and the libraries,
+  # an old one builds the app, so that the package also works on older Linux computers.
+  linux:
+    if: inputs.only == 'all' || inputs.only == 'linux'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, path: kit }
+      - name: Make room
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/lib/android
+      - uses: actions/cache/restore@6f8efc29b200d32929f49075959781ed54ec270c # v3
+        id: libs
+        with:
+          path: libs/cache
+          key: vcpkg-linux-${{ env.VCPKG_COMMIT_ID }}-${{ hashFiles('kit/ci/versions.env', 'kit/ci/linux/1-prepare.sh') }}
+      - name: Build the app
+        run: |
+          mkdir -p out libs/cache
+          settings="$RUNNER_TEMP/settings.env"
+          (umask 077; tr -d '\r' <<<"$SONI_SETTINGS" | grep '^SONI_' > "$settings")
+          with=(--env-file "$settings" -e SONI_BUILD -v "$PWD/kit:/kit:ro" -v soni-work:/work -v "$PWD/libs:/opt/artifacts" -v "$PWD/out:/out")
+          docker run -d --name prepare "${with[@]}" ubuntu:22.04 bash /kit/ci/linux/1-prepare.sh
+          docker run --name build "${with[@]}" ubuntu:18.04 bash /kit/ci/linux/2-build.sh
+          mv out/*.deb out/Soni-Desktop-Linux.deb 2>/dev/null || sudo mv out/*.deb out/Soni-Desktop-Linux.deb
+          ls -l out
+      - name: What happened in the containers
+        if: always()
+        run: |
+          docker logs prepare 2>&1 | tail -20
+          docker run --rm -v soni-work:/work:ro ubuntu:22.04 bash -c 'for f in /work/log/*.log; do echo "== $f"; tail -n 12 "$f" | cut -c1-300; done' || true
+      - uses: actions/cache/save@6f8efc29b200d32929f49075959781ed54ec270c # v3
+        if: always() && steps.libs.outputs.cache-hit != 'true'
+        with:
+          path: libs/cache
+          key: ${{ steps.libs.outputs.cache-primary-key }}
+      - name: Install it and start it once
+        run: |
+          cat > once.sh <<'SH'
+          set -e
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq /in/Soni-Desktop-Linux.deb xvfb xauth dbus-x11 >/install.log 2>&1 || { tail -20 /install.log; exit 1; }
+          sonidesktop --version
+          code=0; timeout 25 xvfb-run -a dbus-launch --exit-with-session sonidesktop >/window.log 2>&1 || code=$?
+          [ "$code" = 124 ] || { echo "the window ended by itself with $code"; tail -20 /window.log; exit 1; }
+          echo "the window stayed open"
+          SH
+          for system in ubuntu:22.04 ubuntu:24.04; do
+            echo "== $system"; docker run --rm -v "$PWD/out:/in:ro" -v "$PWD/once.sh:/once.sh:ro" "$system" bash /once.sh
+          done
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: soni-desktop-linux, path: out/Soni-Desktop-Linux.deb, if-no-files-found: error, retention-days: 30 }
 
   # The phone app for Android. Our own key signs it: a phone takes a new version only with the same key.
   android:
