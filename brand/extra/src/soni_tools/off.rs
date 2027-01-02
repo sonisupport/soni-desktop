@@ -3,8 +3,8 @@
 //! nothing is ever deleted, so the tool keeps its settings.
 
 use super::{
-    finds::{Trace, What},
-    look::{self, machine, root, run, users, Opened, Program},
+    finds::What,
+    look::{self, machine, root, run, users, Opened, Program, Way},
     read,
 };
 use hbb_common::{bail, log, ResultType};
@@ -112,8 +112,17 @@ impl Step {
         }
     }
 
+    /// True when it was taken off this computer. Then there is nothing to put back any more.
+    pub fn is_gone(&self) -> bool {
+        match self {
+            Self::Service { name, .. } => matches!(start_of(name), Ok(None)),
+            Self::Task { name } => look::is_task_gone(name),
+            _ => false,
+        }
+    }
+
     /// What is still on. `ways` is everything through which programs start on this computer.
-    pub fn open(tool: &str, ways: &[Trace]) -> Vec<Self> {
+    pub fn open(tool: &str, ways: &[Way]) -> Vec<Self> {
         let switch = |key: &str, value: &str, off: u32| {
             let now = machine().open_subkey(key).and_then(|key| key.get_value(value)).ok();
             let step = Self::Setting {
@@ -127,10 +136,12 @@ impl Step {
         match tool {
             look::REMOTE_DESKTOP => switch(look::DESKTOP_KEY, look::DESKTOP_VALUE, 1),
             look::REMOTE_ASSISTANCE => switch(look::ASSISTANCE_KEY, look::ASSISTANCE_VALUE, 0),
+            // What has no name is none of these tools.
+            "" => Vec::new(),
             _ => ways
                 .iter()
-                .filter(|way| way.tool == tool)
-                .filter_map(|way| Self::close(&way.what))
+                .filter(|way| way.trace.tool == tool)
+                .filter_map(|way| Self::close(&way.trace.what))
                 .collect(),
         }
     }

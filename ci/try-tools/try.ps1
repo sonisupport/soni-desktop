@@ -216,6 +216,14 @@ if ($Part -eq 'tools') {
   Set-Want '{"scan": 1, "off": ["own-1"], "away": 0, "more": [{"id": "own-1", "name": "My tool", "files": ["harmful.exe"]}]}'
   Test-Until 'the right one gives it back' 40 { (Get-Start SomeTool) -eq '2' -and (Get-Note HKLM Run Tool) -eq 2 -and (Test-On Harmless.exe '--service') }
 
+  # The service is switched on while this app does not run. An own description must not hide that.
+  Set-Want '{"scan": 1, "off": ["anydesk", "own-1"], "away": 0, "more": [{"id": "own-1", "name": "My tool", "files": ["harmful.exe"]}]}'
+  Test-Until 'AnyDesk is turned off once more' 40 { (Get-Start AnyDesk) -match '^4' -and -not (Test-On AnyDesk.exe) }
+  Stop-ScheduledTask SoniTry; Get-Process tools-try -ErrorAction SilentlyContinue | Stop-Process -Force
+  Set-Service AnyDesk -StartupType Automatic; Start-Search 900
+  Test-Until 'what was switched on while this app did not run is off again' 60 { (Get-Start AnyDesk) -match '^4' }
+  Test-Until 'the console hears about it, too' 15 { Get-Events again | Where-Object { $_.tool -eq 'anydesk' } }
+
   # Whoever takes this app off a computer gets everything back, and no notes stay behind.
   $sid = New-Person somebody; $theirs = "Registry::HKEY_USERS\$sid"; $hive = "$env:SystemDrive\Users\somebody\NTUSER.DAT"
   $note = { $k = Get-Item "$theirs\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" -ErrorAction SilentlyContinue; if ($k) { $v = $k.GetValue('Meeting'); $k.Close(); if ($v) { $v[0] } } }

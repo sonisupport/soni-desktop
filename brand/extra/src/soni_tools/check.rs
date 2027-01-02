@@ -86,15 +86,21 @@ fn table(kind: u32) -> Vec<u32> {
 /// True for a path on one of this computer's own drives. Everybody can name another computer in the
 /// lists of Windows, and whoever asks for a file there shows that computer who is asking.
 pub fn is_here(path: &str) -> bool {
-    let [drive, b':', b'\\' | b'/', ..] = path.as_bytes() else {
-        return false;
-    };
-    if !drive.is_ascii_alphabetic() {
-        return false;
-    }
-    let drive = format!(r"{}:\", *drive as char);
     // What can be unplugged, hard disks, CDs, and drives in the memory.
-    matches!(unsafe { GetDriveTypeW(&HSTRING::from(drive)) }, 2 | 3 | 5 | 6)
+    matches!(kind_of_drive(path), Some(2 | 3 | 5 | 6))
+}
+
+/// True for a path on a drive that is not there right now.
+pub fn is_unplugged(path: &str) -> bool {
+    matches!(kind_of_drive(path), Some(0 | 1))
+}
+
+fn kind_of_drive(path: &str) -> Option<u32> {
+    let [drive, b':', b'\\' | b'/', ..] = path.as_bytes() else {
+        return None;
+    };
+    let drive = drive.is_ascii_alphabetic().then(|| format!(r"{}:\", *drive as char))?;
+    Some(unsafe { GetDriveTypeW(&HSTRING::from(drive)) })
 }
 
 /// True for a USB stick, a hard disk with a USB cable, and a CD. `drive` is such as `e:\`.

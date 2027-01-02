@@ -4,7 +4,7 @@ use super::{
     check::Checker,
     finds::{self, Trace, What},
     is_due, is_emergency, list,
-    look::{self, Eyes, Look, Program},
+    look::{self, Eyes, Look, Program, Way},
     off::{self, Step},
     Event, Events, Hints, Wanted,
 };
@@ -184,8 +184,9 @@ fn begin() {
         // What was wanted before the last restart counts until the console says something else.
         desk.wanted = load("Wanted").flatten();
         desk.events = load("Events").unwrap_or_default();
+        let before = desk.wanted.clone().unwrap_or_default();
         let worker = std::thread::Builder::new().name("soni_tools".to_owned());
-        if let Err(err) = worker.spawn(work) {
+        if let Err(err) = worker.spawn(move || work(before)) {
             log::error!("Nothing looks for remote access tools: {err}");
         }
     });
@@ -243,6 +244,8 @@ struct Worker {
     off: BTreeMap<String, Vec<Step>>,
     /// What had to be off in the last round.
     wished: Vec<String>,
+    /// What has to be off again while some of it was still on its way back.
+    renewed: BTreeSet<String>,
     /// The tools for which something did not work, and when.
     stuck: HashMap<String, Instant>,
     /// When everything that starts with Windows was compared.
@@ -271,14 +274,16 @@ fn is_old(at: Option<&Instant>, age: Duration) -> bool {
     at.map_or(true, |at| at.elapsed() >= age)
 }
 
-fn work() {
+/// `before` is what was wanted before the restart, so that is nothing new.
+fn work(before: Wanted) {
     let mut worker = Worker {
-        eyes: Eyes::new(Vec::new()),
+        eyes: Eyes::new(before.more),
         last: load("Last"),
         search: None,
         no_search: None,
         off: load("Off").unwrap_or_default(),
-        wished: Vec::new(),
+        wished: before.off,
+        renewed: BTreeSet::new(),
         stuck: HashMap::new(),
         compared: None,
         opened: false,
@@ -363,6 +368,13 @@ impl Worker {
         // A new wish has its turn right away, whatever did not work before.
         let wished = std::mem::replace(&mut self.wished, wanted.off.clone());
         self.stuck.retain(|tool, _| wished.contains(tool) == wanted.is_off(tool));
+        self.renewed.retain(|tool| wanted.is_off(tool));
+        let is_half = |tool: &&String| !wished.contains(tool) && self.off.contains_key(*tool);
+        let half: Vec<String> = wanted.off.iter().filter(is_half).cloned().collect();
+        if !half.is_empty() {
+            self.renewed.extend(half);
+            self.compared = None;
+        }
         let over = |tool: &&String| !wanted.is_off(tool) && !self.waits(tool);
         let over: Vec<String> = self.off.keys().filter(over).cloned().collect();
         for tool in over {
@@ -422,7 +434,7 @@ impl Worker {
             ways = Some(self.eyes.ways());
         }
         for tool in &wanted.off {
-            let is_first = !self.off.contains_key(tool);
+            let is_first = self.renewed.remove(tool) || !self.off.contains_key(tool);
             let is_second_try = self.stuck.contains_key(tool);
             let worked = self.turn_off(tool, ways.as_deref());
             if !self.off.contains_key(tool) {
@@ -469,12 +481,12 @@ impl Worker {
     /// A tool can be described wrong at first, in the console or in the list. What was switched off
     /// because of that gets back what it had. What is not in Windows' lists right now stays as it is:
     /// somebody may not be signed in. True when there was something like that.
-    fn let_go(&mut self, ways: &[Trace]) -> bool {
+    fn let_go(&mut self, ways: &[Way]) -> bool {
         let mut is_changed = false;
         for (tool, steps) in &mut self.off {
             let is_other = |step: &Step| {
-                let way = ways.iter().find(|way| step.is_of(&way.what));
-                way.map_or(false, |way| way.tool != *tool && look::is_settled(&way.place))
+                let way = ways.iter().find(|way| step.is_of(&way.trace.what));
+                way.map_or(false, |way| way.trace.tool != *tool && way.is_settled())
             };
             let all = std::mem::take(steps).into_iter();
             let (other, rest): (Vec<Step>, Vec<Step>) = all.partition(is_other);
@@ -550,21 +562,30 @@ impl Worker {
 
     /// Switches off whatever is still on. True when there was something, and it worked. `ways` is
     /// everything that starts with Windows, when it was read in this round.
-    fn turn_off(&mut self, tool: &str, ways: Option<&[Trace]>) -> bool {
+    fn turn_off(&mut self, tool: &str, ways: Option<&[Way]>) -> bool {
         if self.waits(tool) {
             return false;
         }
         let is_first = !self.off.contains_key(tool);
-        let known = self.off.get(tool).map_or(&[][..], Vec::as_slice);
+        let mut known = self.off.get(tool).cloned().unwrap_or_default();
         let is_known = |step: &Step| known.iter().any(|one| one.is_about(step));
         let all = Step::open(tool, ways.unwrap_or_default()).into_iter();
         let (mut open, mut new): (Vec<Step>, Vec<Step>) = all.partition(is_known);
-        // Nobody could put back what is not written down.
-        new.truncate(MOST_STEPS.saturating_sub(known.len()));
+        if known.len() + new.len() > MOST_STEPS {
+            // Some tools come with a new name each time, and leave the old ones behind.
+            known.retain(|step| !step.is_gone());
+            let room = MOST_STEPS.saturating_sub(known.len());
+            if new.len() > room {
+                log::warn!("{} parts of {tool} stay as they are", new.len() - room);
+            }
+            // Nobody could put back what is not written down.
+            new.truncate(room);
+        }
         open.extend(new.iter().cloned());
         // Also without any step. Then this tool is known to be off.
         if is_first || !new.is_empty() {
-            self.off.entry(tool.to_owned()).or_default().extend(new);
+            known.extend(new);
+            self.off.insert(tool.to_owned(), known);
             if !keep("Off", &self.off) {
                 // Without the note, nobody could ever put this back.
                 self.off = load("Off").unwrap_or_default();

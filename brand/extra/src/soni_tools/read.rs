@@ -28,18 +28,20 @@ pub fn file_name(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
 
-/// The place right after the first program name in the text. It counts only when the name ends
-/// there, so `setup.exe.log` is none.
-fn end_of_program(text: &str) -> Option<usize> {
+/// The places right after the names of programs in the text, in their order. A name counts only when
+/// it ends there, so `setup.exe.log` is none.
+fn ends_of_programs(text: &str) -> Vec<usize> {
     let small = text.to_ascii_lowercase();
-    PROGRAMS
+    let mut ends: Vec<usize> = PROGRAMS
         .iter()
         .flat_map(|ending| small.match_indices(ending).map(|(at, _)| at + ending.len()))
         .filter(|end| {
             let next = text.get(*end..).and_then(|rest| rest.chars().next());
             next.map_or(true, |c| c.is_whitespace() || matches!(c, ',' | '"' | '\'' | ';' | ')'))
         })
-        .min()
+        .collect();
+    ends.sort_unstable();
+    ends
 }
 
 /// Where the last path with a drive begins, such as `C:\`.
@@ -58,18 +60,47 @@ pub fn programs_in(command: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     let end = command.char_indices().nth(MOST_LETTERS).map_or(command.len(), |(at, _)| at);
     for part in command.get(..end).unwrap_or_default().split('"') {
-        let mut rest = part;
-        while let Some(end) = end_of_program(rest).filter(|_| found.len() < MOST_PROGRAMS) {
-            let (one, after) = rest.split_at(end);
+        let mut start = 0;
+        for end in ends_of_programs(part) {
+            let one = part.get(start..end).unwrap_or_default();
+            start = end;
             let one = start_of_path(one).and_then(|at| one.get(at..)).unwrap_or(one);
             let one = one.trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '\''));
-            if !one.is_empty() && !found.iter().any(|known| known == one) {
+            if found.len() < MOST_PROGRAMS && !one.is_empty() && !found.iter().any(|known| known == one)
+            {
                 found.push(one.to_owned());
             }
-            rest = after;
         }
     }
     found
+}
+
+/// Puts in the folders of a person, whose home is `home`. Windows would put in those of this app.
+pub fn at_home(text: &str, home: &str) -> String {
+    let folder = |name: &str| match name.to_ascii_lowercase().as_str() {
+        "userprofile" => Some(""),
+        "appdata" => Some(r"\AppData\Roaming"),
+        "localappdata" => Some(r"\AppData\Local"),
+        "temp" | "tmp" => Some(r"\AppData\Local\Temp"),
+        _ => None,
+    };
+    let mut whole = String::new();
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('%').filter(|_| !home.is_empty()) {
+        whole.push_str(before);
+        match after.split_once('%').and_then(|(name, next)| Some((folder(name)?, next))) {
+            Some((folder, next)) => {
+                whole.push_str(home);
+                whole.push_str(folder);
+                rest = next;
+            }
+            None => {
+                whole.push('%');
+                rest = after;
+            }
+        }
+    }
+    whole + rest
 }
 
 /// True for a program that is about to remove a tool. `name` is the name of its file, `command` the
@@ -83,6 +114,8 @@ pub fn is_remover(name: &str, command: &str) -> bool {
     command.split_whitespace().skip(1).any(|word| {
         let word = word.to_lowercase();
         ["--uninstall", "--remove", "-uninstall", "/uninstall"].contains(&word.as_str())
+            // Also a copy of itself, with an odd name.
+            || word.starts_with("/secondphase=")
     })
 }
 
@@ -173,6 +206,8 @@ fn plain(text: &str) -> String {
 #[derive(Debug, PartialEq)]
 pub struct Task {
     pub on: bool,
+    /// For whom it starts something: mostly a number, as in the registry.
+    pub user: String,
     /// What it starts.
     pub commands: Vec<String>,
 }
@@ -183,6 +218,9 @@ pub fn task_in(text: &str) -> Task {
         on: inside(text, "Settings").all(|settings| {
             first(settings, "Enabled").map_or(true, |on| !on.eq_ignore_ascii_case("false"))
         }),
+        user: inside(text, "Principal")
+            .find_map(|principal| first(principal, "UserId"))
+            .unwrap_or_default(),
         commands: inside(text, "Exec")
             .take(MOST_COMMANDS)
             .map(|one| {
@@ -266,6 +304,7 @@ mod tests {
             (" , ", vec![]),
             (r"C:\", vec![]),
             ("é:\\x.exe", vec!["é:\\x.exe"]),
+            (r"C:\a.exe.com C:\b.exe;C:\a.exe.com", vec![r"C:\a.exe.com", r"C:\b.exe"]),
         ] {
             assert_eq!(programs_in(command), programs, "{command}");
         }
@@ -282,6 +321,7 @@ mod tests {
             ("uninstall.exe", ""),
             ("unins000.exe", r#""C:\Program Files\x\unins000.exe" /SILENT"#),
             ("Un_A.exe", r"C:\Temp\~nsuA.tmp\Un_A.exe"),
+            ("_iu14D2N.tmp", r#""C:\Temp\_iu14D2N.tmp" /SECONDPHASE="C:\x\unins000.exe" /SILENT"#),
         ] {
             assert!(is_remover(name, command), "{name} {command}");
         }
@@ -292,6 +332,24 @@ mod tests {
             ("TeamViewer.exe", r"C:\remove\TeamViewer.exe"),
         ] {
             assert!(!is_remover(name, command), "{name} {command}");
+        }
+    }
+
+    #[test]
+    fn soni_tools_read_the_folders_of_a_person() {
+        let home = r"C:\Users\é";
+        for (text, whole) in [
+            (r"%LOCALAPPDATA%\a\b.exe -x", r"C:\Users\é\AppData\Local\a\b.exe -x"),
+            (r#""%AppData%\a.exe" "%Temp%\b""#, r#""C:\Users\é\AppData\Roaming\a.exe" "C:\Users\é\AppData\Local\Temp\b""#),
+            (r"%UserProfile%\a.exe", r"C:\Users\é\a.exe"),
+            (r"%windir%\a.exe %appdata%", r"%windir%\a.exe C:\Users\é\AppData\Roaming"),
+            ("100%appdata%", r"100C:\Users\é\AppData\Roaming"),
+            ("50% of %tmp", "50% of %tmp"),
+            ("%%", "%%"),
+            ("", ""),
+        ] {
+            assert_eq!(at_home(text, home), whole);
+            assert_eq!(at_home(text, ""), text);
         }
     }
 
@@ -320,6 +378,7 @@ mod tests {
     const TASK: &str = r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>
+  <Principals><Principal id="Author"><UserId>S-1-5-21-7</UserId></Principal></Principals>
   <Settings><Hidden>false</Hidden><Enabled>false</Enabled></Settings>
   <Actions Context="Author">
     <Exec><Command>C:\Some Tool\tool.exe</Command><Arguments>-a &quot;b &amp; c&quot;</Arguments></Exec>
@@ -332,6 +391,7 @@ mod tests {
     fn soni_tools_read_a_task() {
         let task = task_in(TASK);
         assert!(!task.on);
+        assert_eq!(task.user, "S-1-5-21-7");
         assert_eq!(task.commands, vec![r#""C:\Some Tool\tool.exe" -a "b & c""#, r#""C:\other.exe" "#]);
         assert_eq!(programs_in(&task.commands[0]), vec![r"C:\Some Tool\tool.exe"]);
         // The line of a trigger says nothing about the whole task.
@@ -357,6 +417,8 @@ mod tests {
 
         let many: String = (0..100).map(|n| format!("C:\\{n}.exe ")).collect();
         assert_eq!(programs_in(&many).len(), MOST_PROGRAMS);
+        let same = format!("{}C:\\last.exe", ".exe ".repeat(800));
+        assert_eq!(programs_in(&same), [".exe", r"C:\last.exe"]);
         assert_eq!(programs_in_shortcut(many.as_bytes()).len(), MOST_PROGRAMS);
         let late = format!("{}C:\\late.exe", "é ".repeat(MOST_LETTERS));
         assert!(programs_in(&late).is_empty());

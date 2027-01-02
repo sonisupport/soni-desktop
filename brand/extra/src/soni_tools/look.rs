@@ -202,9 +202,15 @@ pub fn profiles() -> Vec<(String, PathBuf)> {
     let folder = |name: String| {
         let place = text(&list.open_subkey(&name).ok()?, "ProfileImagePath");
         let is_person = name.starts_with("S-1-5-21-") || name.starts_with("S-1-12-1-");
-        (is_person && !place.is_empty()).then(|| (name, PathBuf::from(whole(&place))))
+        (is_person && !place.is_empty()).then(|| (name, PathBuf::from(whole(&place, ""))))
     };
     read::good(list.enum_keys()).filter_map(folder).collect()
+}
+
+/// Their folders, by number.
+fn homes() -> HashMap<String, String> {
+    let text = |(name, home): (String, PathBuf)| (name, home.to_string_lossy().into_owned());
+    profiles().into_iter().map(text).collect()
 }
 
 /// The folder with Windows' own tools.
@@ -259,14 +265,20 @@ pub fn is_task_gone(name: &str) -> bool {
     file.map_or(false, |file| matches!(file.try_exists(), Ok(false)))
 }
 
-/// False while nobody can tell what this file is, as in the middle of an update.
-pub fn is_settled(place: &str) -> bool {
+/// False while nobody can tell what this program is: in the middle of an update, when its drive is
+/// not plugged in, or as long as it is only in the cloud.
+fn is_settled(program: &str) -> bool {
     const SETTLES: Duration = Duration::from_secs(10 * 60);
-    if !check::is_here(place) {
-        return true;
+    if !check::is_here(program) {
+        // Of a program on another computer only the name counts.
+        return !check::is_unplugged(program);
     }
-    let changed = fs::File::open(place).and_then(|file| file.metadata()?.modified());
-    changed.map_or(false, |at| at.elapsed().map_or(false, |age| age > SETTLES))
+    // Without a file, the folder above shows when that was different.
+    let there = Path::new(program).ancestors().find_map(|path| fs::metadata(path).ok());
+    there.map_or(false, |there| {
+        let age = there.modified().ok().and_then(|at| at.elapsed().ok());
+        (there.is_dir() || can_read(program, &there)) && age.map_or(false, |age| age > SETTLES)
+    })
 }
 
 /// Folders such as `C:\ProgramData`. Windows itself names them for everybody.
@@ -278,11 +290,13 @@ fn windows_folder() -> PathBuf {
     folder("SystemRoot", r"C:\Windows")
 }
 
-/// Puts in what stands for names such as `%ProgramFiles%`.
-fn whole(text: &str) -> String {
+/// Puts in what stands for names such as `%ProgramFiles%`. `home` is the folder of the person to
+/// whom the text belongs, or nothing.
+fn whole(text: &str, home: &str) -> String {
     if !text.contains('%') {
         return text.to_owned();
     }
+    let text = &read::at_home(text, home);
     let mut long = vec![0u16; 4096];
     let length = unsafe { ExpandEnvironmentStringsW(&HSTRING::from(text), Some(&mut long)) };
     // The last one is the zero at the end.
@@ -307,6 +321,12 @@ fn full_path(program: &str) -> String {
         return inside(Some(program));
     }
     program.to_owned()
+}
+
+/// The programs in a line of Windows' lists, each with its whole path.
+fn programs_of(line: &str, home: &str) -> Vec<String> {
+    let programs = read::programs_in(&whole(line, home));
+    programs.iter().map(|program| full_path(program)).collect()
 }
 
 /// What a file says about itself: who made it, what it is called, and its version.
@@ -451,6 +471,21 @@ impl Program {
     }
 }
 
+/// Something through which a program starts on this computer.
+pub struct Way {
+    /// Without a name when it is none of these tools.
+    pub trace: Trace,
+    /// Everything that can tell which one it is.
+    programs: Vec<String>,
+}
+
+impl Way {
+    /// False while it may be taken for the wrong one.
+    pub fn is_settled(&self) -> bool {
+        self.programs.iter().all(|program| is_settled(program))
+    }
+}
+
 fn trace(known: Known, version: String, place: String, what: What) -> Trace {
     Trace {
         tool: known.tool,
@@ -522,6 +557,7 @@ impl Eyes {
         }
         // Of a file on another computer only the name counts (see `is_here`).
         let there = check::is_here(path).then(|| fs::metadata(path).ok()).flatten();
+        let there = there.filter(|there| there.is_file());
         let state = there
             .as_ref()
             .map_or((0, 0), |there| (there.file_size(), there.last_write_time()));
@@ -529,12 +565,15 @@ impl Eyes {
         let seen = match self.files.get(&key) {
             Some((known, seen)) if *known == state => seen.clone(),
             _ => {
-                let attributes = there.map(|there| there.file_attributes());
-                let seen = look_at(path, attributes, &self.more);
-                if self.files.len() > MOST_KNOWN {
-                    self.files.clear();
+                let is_open = there.as_ref().map_or(false, |there| can_read(path, there));
+                let seen = look_at(path, is_open, &self.more);
+                // What cannot be read right now may say more the next time.
+                if is_open || there.is_none() {
+                    if self.files.len() > MOST_KNOWN {
+                        self.files.clear();
+                    }
+                    self.files.insert(key, (state, seen.clone()));
                 }
-                self.files.insert(key, (state, seen.clone()));
                 seen
             }
         };
@@ -543,10 +582,7 @@ impl Eyes {
 
     /// The first of these programs that is a remote access tool, and where it is.
     fn first_of(&mut self, programs: &[String]) -> Option<(Seen, String)> {
-        programs.iter().find_map(|program| {
-            let path = full_path(program);
-            Some((self.file(&path, true)?, path))
-        })
+        programs.iter().find_map(|path| Some((self.file(path, true)?, path.clone())))
     }
 
     /// The remote access tools that run right now.
@@ -591,7 +627,7 @@ impl Eyes {
         }
         let (seen, path) = match path {
             Some(path) => (self.file(&path, true)?, path),
-            None => (look_at(name, None, &[])?, String::new()),
+            None => (look_at(name, false, &[])?, String::new()),
         };
         Some(trace(seen.known, seen.version, path, What::Running))
     }
@@ -666,15 +702,15 @@ impl Eyes {
         if marks.makers.iter().any(|maker| !maker.trim().is_empty()) {
             return Some(known);
         }
-        let path = full_path(programs.last()?);
-        if is_of_windows(&path) || !check::is_here(&path) {
+        let path = programs.last()?;
+        if is_of_windows(path) || !check::is_here(path) {
             return None;
         }
-        if !can_read(fs::metadata(&path).ok()?.file_attributes()) {
+        if !can_read(path, &fs::metadata(path).ok()?) {
             return None;
         }
-        let mut makers = about(&path).map_or(Vec::new(), |(marks, _)| marks.makers);
-        makers.extend(signer(&path));
+        let mut makers = about(path).map_or(Vec::new(), |(marks, _)| marks.makers);
+        makers.extend(signer(path));
         (!list::is_protected(&makers)).then_some(known)
     }
 
@@ -682,27 +718,32 @@ impl Eyes {
     fn installed(&mut self) -> Vec<Trace> {
         let list = format!(r"{WINDOWS_NOW}\Uninstall");
         let mut lists = vec![
-            machine().open_subkey(format!(r"SOFTWARE\{list}")),
-            machine().open_subkey(format!(r"SOFTWARE\WOW6432Node\{list}")),
+            (machine().open_subkey(format!(r"SOFTWARE\{list}")), String::new()),
+            (machine().open_subkey(format!(r"SOFTWARE\WOW6432Node\{list}")), String::new()),
         ];
+        let homes = homes();
         for person in people() {
-            lists.push(users().open_subkey(format!(r"{person}\Software\{list}")));
+            let home = homes.get(&person).cloned().unwrap_or_default();
+            lists.push((users().open_subkey(format!(r"{person}\Software\{list}")), home));
         }
         let mut found = Vec::new();
-        for list in lists.into_iter().flatten() {
+        for (list, home) in lists {
+            let Ok(list) = list else {
+                continue;
+            };
             for name in read::good(list.enum_keys()).take(MOST_LINES) {
                 let Ok(line) = list.open_subkey(&name) else {
                     continue;
                 };
-                found.extend(self.installed_one(&name, &line));
+                found.extend(self.installed_one(&name, &line, &home));
             }
         }
         found
     }
 
-    fn installed_one(&mut self, name: &str, line: &RegKey) -> Option<Trace> {
-        let mut programs = read::programs_in(&whole(&text(line, "DisplayIcon")));
-        programs.extend(read::programs_in(&whole(&text(line, "UninstallString"))));
+    fn installed_one(&mut self, name: &str, line: &RegKey, home: &str) -> Option<Trace> {
+        let mut programs = programs_of(&text(line, "DisplayIcon"), home);
+        programs.extend(programs_of(&text(line, "UninstallString"), home));
         let mut products = vec![text(line, "DisplayName")];
         if !name.starts_with('{') {
             products.push(name.to_owned());
@@ -714,7 +755,7 @@ impl Eyes {
             services: Vec::new(),
         };
         let (known, _, _) = self.behind(&marks, &programs)?;
-        let folder = whole(&text(line, "InstallLocation"));
+        let folder = whole(&text(line, "InstallLocation"), home);
         let place = match folder.trim().trim_matches('"') {
             "" => programs.iter().find(|program| program.contains('\\')).cloned(),
             folder => Some(folder.to_owned()),
@@ -723,7 +764,7 @@ impl Eyes {
         Some(trace(known, version, place.unwrap_or_default(), What::Installed))
     }
 
-    fn services(&mut self) -> Vec<Trace> {
+    fn services(&mut self) -> Vec<Way> {
         let Ok(all) = machine().open_subkey(SERVICES) else {
             return Vec::new();
         };
@@ -736,15 +777,15 @@ impl Eyes {
         found
     }
 
-    fn service(&mut self, name: String, line: &RegKey) -> Option<Trace> {
+    fn service(&mut self, name: String, line: &RegKey) -> Option<Way> {
         /// A program of its own, or one that several services share. Everything else is a driver.
         const PROGRAMS: u32 = 0x30;
         const BY_ITSELF: u32 = 2;
         if number(line, "Type")? & PROGRAMS == 0 {
             return None;
         }
-        let programs = read::programs_in(&whole(&text(line, "ImagePath")));
-        let place = programs.first().map(|program| full_path(program)).unwrap_or_default();
+        let programs = programs_of(&text(line, "ImagePath"), "");
+        let place = programs.first().cloned().unwrap_or_default();
         // The parts of Windows share one program. What they are is known.
         if self.is_own(&place) || read::file_name(&place).eq_ignore_ascii_case("svchost.exe") {
             return None;
@@ -762,30 +803,33 @@ impl Eyes {
         // What is none of these tools comes along without a name.
         let (known, version, _) = self.behind(&marks, &programs).unwrap_or_default();
         let auto = number(line, "Start") == Some(BY_ITSELF);
-        Some(trace(known, version, place, What::Service { name, auto }))
+        let trace = trace(known, version, place, What::Service { name, auto });
+        Some(Way { trace, programs })
     }
 
     /// The lines in the registry and the two kinds of folders with programs that start as soon as
     /// somebody signs in.
-    fn starts(&mut self) -> Vec<Trace> {
+    fn starts(&mut self) -> Vec<Way> {
         let run = format!(r"{WINDOWS_NOW}\Run");
+        let (run32, home) = (format!(r"SOFTWARE\WOW6432Node\{run}"), String::new());
         let mut lists = vec![
-            (true, format!(r"SOFTWARE\{run}"), approved("SOFTWARE", "Run")),
-            (true, format!(r"SOFTWARE\WOW6432Node\{run}"), approved("SOFTWARE", "Run32")),
+            (true, format!(r"SOFTWARE\{run}"), approved("SOFTWARE", "Run"), home.clone()),
+            (true, run32, approved("SOFTWARE", "Run32"), home),
         ];
-        let people = people();
+        let (people, homes) = (people(), homes());
         for person in &people {
             let software = format!(r"{person}\Software");
-            lists.push((false, format!(r"{software}\{run}"), approved(&software, "Run")));
+            let home = homes.get(person).cloned().unwrap_or_default();
+            lists.push((false, format!(r"{software}\{run}"), approved(&software, "Run"), home));
         }
         let mut found = Vec::new();
-        for (everybody, list, note) in lists {
+        for (everybody, list, note, home) in lists {
             let Ok(list) = root(everybody).open_subkey(list) else {
                 continue;
             };
             for name in names_in(&list) {
-                let programs = read::programs_in(&whole(&text(&list, &name)));
-                found.extend(self.start(everybody, &note, name.clone(), &name, &programs));
+                let programs = programs_of(&text(&list, &name), &home);
+                found.extend(self.start(everybody, &note, name.clone(), &name, programs));
             }
         }
 
@@ -808,13 +852,14 @@ impl Eyes {
                 let path = file.path();
                 let name = file.file_name().to_string_lossy().into_owned();
                 let is_shortcut = name.to_lowercase().ends_with(".lnk");
-                let programs = match is_shortcut {
-                    true => read::programs_in_shortcut(&bytes_of(&path)),
-                    false => vec![path.to_string_lossy().into_owned()],
+                let programs = match is_shortcut.then(|| bytes_of(&path)) {
+                    Some(Ok(bytes)) => read::programs_in_shortcut(&bytes),
+                    // A program, or a shortcut that cannot be read right now.
+                    _ => vec![path.to_string_lossy().into_owned()],
                 };
                 let title = name.rsplit_once('.').map_or(name.as_str(), |(title, _)| title);
                 let title = title.to_owned();
-                found.extend(self.start(everybody, &note, name, &title, &programs));
+                found.extend(self.start(everybody, &note, name, &title, programs));
             }
         }
         found
@@ -826,9 +871,9 @@ impl Eyes {
         note: &str,
         name: String,
         title: &str,
-        programs: &[String],
-    ) -> Option<Trace> {
-        let (known, version, place) = self.by_command(title, programs)?;
+        programs: Vec<String>,
+    ) -> Option<Way> {
+        let (known, version, place) = self.by_command(title, &programs)?;
         let on = note_of(everybody, note, &name).map_or(true, |note| read::may_start(&note));
         let what = What::Start {
             everybody,
@@ -836,13 +881,14 @@ impl Eyes {
             name,
             on,
         };
-        Some(trace(known, version, place, what))
+        let trace = trace(known, version, place, what);
+        Some(Way { trace, programs })
     }
 
     /// What a command stands for. None for this app, and without a name for something that is none of
     /// these tools.
     fn by_command(&mut self, title: &str, programs: &[String]) -> Option<(Known, String, String)> {
-        if programs.iter().any(|program| self.is_own(&full_path(program))) {
+        if programs.iter().any(|program| self.is_own(program)) {
             return None;
         }
         let marks = Marks {
@@ -850,15 +896,16 @@ impl Eyes {
             files: names_of(programs),
             ..Default::default()
         };
-        let place = programs.last().map(|program| full_path(program)).unwrap_or_default();
+        let place = programs.last().cloned().unwrap_or_default();
         let nothing = (Known::default(), String::new(), place);
         Some(self.behind(&marks, programs).unwrap_or(nothing))
     }
 
-    fn tasks(&mut self) -> Vec<Trace> {
+    fn tasks(&mut self) -> Vec<Way> {
         let Ok(all) = tools().map(|tools| tools.join("Tasks")) else {
             return Vec::new();
         };
+        let homes = homes();
         let mut found = Vec::new();
         let mut folders = vec![(all.clone(), 0)];
         let mut left = MOST_LINES;
@@ -881,10 +928,15 @@ impl Eyes {
                     return found;
                 }
                 left -= 1;
-                let task = read::task_in(&read::text_of(&bytes_of(&path)));
-                let commands = task.commands.iter().map(|command| whole(command));
-                let programs: Vec<String> =
-                    commands.flat_map(|command| read::programs_in(&command)).collect();
+                let bytes = bytes_of(&path);
+                let task = read::task_in(&read::text_of(bytes.as_deref().unwrap_or_default()));
+                let home = homes.get(&task.user).map_or("", String::as_str);
+                let commands = task.commands.iter();
+                let mut programs: Vec<String> =
+                    commands.flat_map(|command| programs_of(command, home)).collect();
+                if bytes.is_err() {
+                    programs.push(path.to_string_lossy().into_owned());
+                }
                 let title = one.file_name().to_string_lossy().into_owned();
                 let Some((known, version, place)) = self.by_command(&title, &programs) else {
                     continue;
@@ -894,15 +946,16 @@ impl Eyes {
                     name: format!(r"\{}", name.display()),
                     on: task.on,
                 };
-                found.push(trace(known, version, place, what));
+                let trace = trace(known, version, place, what);
+                found.push(Way { trace, programs });
             }
         }
         found
     }
 
     /// Everything through which programs start: services, lines and folders for the start of Windows,
-    /// and planned tasks. What is none of these tools comes along without a name.
-    pub fn ways(&mut self) -> Vec<Trace> {
+    /// and planned tasks.
+    pub fn ways(&mut self) -> Vec<Way> {
         let mut found = self.services();
         found.extend(self.starts());
         found.extend(self.tasks());
@@ -957,22 +1010,21 @@ pub fn root(everybody: bool) -> RegKey {
     }
 }
 
-fn bytes_of(path: &Path) -> Vec<u8> {
-    let all = || -> io::Result<Vec<u8>> {
-        let file = fs::File::open(path)?;
-        let mut bytes = Vec::new();
-        if file.metadata()?.len() <= MOST_BYTES {
-            file.take(MOST_BYTES).read_to_end(&mut bytes)?;
-        }
-        Ok(bytes)
-    };
-    all().unwrap_or_default()
+/// What is in a small file, and nothing of a large one.
+fn bytes_of(path: &Path) -> io::Result<Vec<u8>> {
+    let file = fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    if file.metadata()?.len() <= MOST_BYTES {
+        file.take(MOST_BYTES).read_to_end(&mut bytes)?;
+    }
+    Ok(bytes)
 }
 
-/// False while the file itself is not on this computer. Reading it would fetch it from the cloud.
-fn can_read(attributes: u32) -> bool {
+/// False while nobody can read this file, or while it is only in the cloud: reading it would fetch it
+/// from there.
+fn can_read(path: &str, there: &fs::Metadata) -> bool {
     const ELSEWHERE: u32 = 0x1000 | 0x4_0000 | 0x40_0000;
-    attributes & ELSEWHERE == 0
+    there.file_attributes() & ELSEWHERE == 0 && fs::File::open(path).is_ok()
 }
 
 fn is_of_windows(path: &str) -> bool {
@@ -995,13 +1047,12 @@ pub fn title_of(path: &str) -> Option<String> {
     Some(name.chars().take(80).collect())
 }
 
-/// Recognizes a file. Without `attributes` there is only its name to go by.
-fn look_at(path: &str, attributes: Option<u32>, more: &[Added]) -> Option<Seen> {
+/// Recognizes a file. Only its name counts when nobody `can_read` it.
+fn look_at(path: &str, can_read: bool, more: &[Added]) -> Option<Seen> {
     let mut marks = Marks {
         files: vec![read::file_name(path).to_owned()],
         ..Default::default()
     };
-    let can_read = attributes.map_or(false, can_read);
     let (about, version) = can_read.then(|| about(path)).flatten().unwrap_or_default();
     marks.makers.extend(about.makers);
     marks.products.extend(about.products);
@@ -1275,7 +1326,8 @@ pub fn everywhere(more: Vec<Added>) -> Look {
     step_back();
     let mut eyes = Eyes::new(more);
     let mut traces = eyes.installed();
-    traces.extend(eyes.ways().into_iter().filter(|way| !way.tool.is_empty()));
+    let ways = eyes.ways().into_iter().map(|way| way.trace);
+    traces.extend(ways.filter(|trace| !trace.tool.is_empty()));
     let whole = eyes.files(&mut traces);
     Look {
         traces,
