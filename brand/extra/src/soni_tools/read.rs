@@ -477,9 +477,9 @@ mod tests {
 
     #[test]
     fn soni_tools_read_an_early_shortcut() {
-        let names = [("PROGRA~1", "Program Files"), ("RustDesk", "RustDesk"), ("RUSTDE~1.EXE", "RustDesk.exe")];
+        let names = [("PROGRA~1", "Program Files"), ("HopToDesk", "HopToDesk"), ("HOPTOD~1.EXE", "HopToDesk.exe")];
         let whole = early_shortcut("C:\\", &names);
-        assert_eq!(programs_in_shortcut(&whole), vec![r"C:\Program Files\RustDesk\RustDesk.exe"]);
+        assert_eq!(programs_in_shortcut(&whole), vec![r"C:\Program Files\HopToDesk\HopToDesk.exe"]);
         let whole_é = early_shortcut("d:\\", &[("X~1", "é к"), ("A~1.EXE", "ü.exe")]);
         assert_eq!(programs_in_shortcut(&whole_é), vec![r"d:\é к\ü.exe"]);
         // Only with the short names.
@@ -487,8 +487,8 @@ mod tests {
         assert_eq!(programs_in_shortcut(&short), vec![r"C:\Tools\a.exe"]);
         // Together with the same path as text.
         let mut both = whole.clone();
-        both.extend(b"\0C:\\Program Files\\RustDesk\\rustdesk.exe\0");
-        assert_eq!(programs_in_shortcut(&both), vec![r"C:\Program Files\RustDesk\rustdesk.exe"]);
+        both.extend(b"\0C:\\Program Files\\HopToDesk\\hoptodesk.exe\0");
+        assert_eq!(programs_in_shortcut(&both), vec![r"C:\Program Files\HopToDesk\hoptodesk.exe"]);
         // A folder, no drive, no list, and everything that is broken somewhere.
         assert!(programs_in_shortcut(&early_shortcut("C:\\", &names[..2])).is_empty());
         assert!(programs_in_shortcut(&early_shortcut("", &names)).is_empty());
