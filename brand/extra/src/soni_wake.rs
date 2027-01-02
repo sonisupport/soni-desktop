@@ -131,7 +131,8 @@ fn state() -> Value {
     state
 }
 
-fn sum(text: &str) -> String {
+/// A short mark of a text. Two texts with the same one are the same.
+pub fn sum(text: &str) -> String {
     use sha2::{Digest, Sha256};
     let sum = Sha256::digest(text.as_bytes());
     sum.iter().take(8).map(|b| format!("{b:02x}")).collect()

@@ -1,0 +1,206 @@
+# The remote access tools that Soni Desktop looks for. One line each:
+#   id | name | makers | what it calls itself | file names | service names
+# More than one word in a field: with ; between them. * is any text, ? any one letter, and small
+# and capital letters are the same. The first line that fits counts, so the exact ones come first.
+# A line without a name: the program says itself what it is called.
+# A maker stands here only when everything from that maker is a remote access tool.
+
+anydesk | AnyDesk | anydesk software*; philandro* | anydesk* | anydesk*.exe; anydesk*.msi | anydesk*
+teamviewer | TeamViewer | teamviewer* | teamviewer* | teamviewer*.exe; teamviewer*.msi; tv_w32.exe; tv_x64.exe | teamviewer*
+rust-desk | | | rust?esk* | rust?esk* | rust?esk*
+chrome-remote-desktop | Chrome Remote Desktop | | chrome remote desktop* | remoting_host.exe; remoting_start_host.exe; remote_assistance_host*.exe; chromeremotedesktop*.msi | chromoting
+splashtop | Splashtop | splashtop* | splashtop* | splashtop*.exe; splashtop*.msi; strwinclt.exe | splashtop*
+
+realvnc | RealVNC | realvnc* | realvnc*; vnc connect*; vnc? server*; vnc server*; vnc? viewer*; vnc viewer* | realvnc*; vncserver*.exe | vncserver*
+ultravnc | UltraVNC | uvnc bvba* | ultravnc*; uvnc*; pchelpware* | ultravnc*; uvnc*; winvnc.exe; pchelpware* | uvnc*
+remote-ripple | Remote Ripple | | remote ripple* | remoteripple* | remoteripple*
+tightvnc | TightVNC | glavsoft* | tightvnc* | tightvnc*; tvnserver.exe; tvnviewer.exe | tvnserver
+tigervnc | TigerVNC | tigervnc* | tigervnc* | tigervnc*; winvnc4.exe | tigervnc*; winvnc4
+vnc | VNC | | *vnc* | *vnc*.exe; *vnc*.msi | *vnc*
+
+screenconnect | ScreenConnect | | screenconnect*; connectwise control* | screenconnect*; connectwisecontrol*; connectwisechat*; remote workforce client.exe | screenconnect*
+connectwise | ConnectWise | connectwise*; labtech* | connectwise*; labtech* | ltsvc.exe; ltsvcmon.exe; lttray.exe; saazapsc.exe; connectwise* | ltservice; ltsvcmon; connectwise*
+logmein-rescue | LogMeIn Rescue | | logmein rescue* | support-logmeinrescue*; lmi_rescue*.exe; logmeinrescue* | lmirescue*
+logmein | LogMeIn | | logmein; logmein client*; logmein control panel*; logmein desktop*; logmein remote*; logmein pro*; logmein free*; logmein ignition* | logmein.exe; logmein.msi; logmeinsystray.exe; lmiignition.exe; logmeinclient*.exe | logmein; lmimaint
+gotomypc | GoToMyPC | | gotomypc* | gotomypc*; g2svc.exe; g2comm.exe; g2host.exe | gotomypc*
+goto-resolve | GoTo Resolve / GoToAssist | | gotoassist*; goto assist*; goto resolve*; gotoresolve*; rescueassist* | gotoassist*; goto assist*; g2ax_*; gotoresolve*; rescueassist* | gotoassist*; gotoresolve*; goto resolve*
+zoho-assist | Zoho Assist | | zoho assist*; zohoassist* | zohoassist*; za_connect.exe; za_access.exe; zaservice.exe; zohours*.exe | zohoassist*; zoho assist*; zohours*
+remotepc | RemotePC | | remotepc* | remotepc*; rpcsuite.exe | remotepc*
+parsec | Parsec | parsec* | parsec; parsec client*; parsec virtual*; parsec cloud* | parsecd.exe; parsec-windows*.exe | parsec*
+supremo | Supremo | | supremo* | supremo*.exe | supremo*
+aeroadmin | AeroAdmin | aeroadmin* | aeroadmin* | aeroadmin*.exe | aeroadmin*
+ammyy | Ammyy Admin | ammyy* | ammyy* | ammyy*.exe; aa_v?.exe; aa_v?.?.exe | ammyy*
+ultraviewer | UltraViewer | duc fabulous* | ultraviewer* | ultraviewer* | ultraviewer*
+anyviewer | AnyViewer | | anyviewer* | anyviewer* | anyviewer*
+hoptodesk | HopToDesk | begonia holdings* | hoptodesk* | hoptodesk* | hoptodesk*
+dwservice | DWService | dwsnet* | dwagent*; dwservice* | dwagent*.exe; dwagsvc.exe; dwaglnc.exe | dwagent*
+remote-utilities | Remote Utilities | remote utilities*; usoris*; tektonit* | remote utilities*; remote manipulator* | rutserv.exe; rutview.exe; rfusclient.exe | rmanservice; rutserv*
+litemanager | LiteManager | litemanager* | litemanager* | romserver.exe; romviewer.exe; romfusclient.exe; lmnoipserver.exe | romservice
+radmin | Radmin | | radmin viewer*; radmin server*; remote administrator* | radmin.exe; rserver3.exe; radmin_server*; radmin_viewer* | rserver3
+nomachine | NoMachine | nomachine* | nomachine* | nomachine*; nxservice*.exe; nxplayer.exe; nxnode.bin; nxd.exe | nomachine*; nxservice*
+meshcentral | MeshCentral | meshcentral* | meshcentral*; mesh agent*; meshagent* | meshcentral*; meshagent*; meshcmd*.exe | mesh agent*; meshagent*
+atera | Atera | atera* | atera* | ateraagent*; agentpackage*.exe; alphaagent.exe | ateraagent*; alphaagent
+ninjaone | NinjaOne | ninjaone*; ninjarmm* | ninjaone*; ninjarmm*; ninja remote* | ninjarmm*; ninjaone*; ncstreamer*.exe | ninjarmm*; ninjaone*; ncstreamer*
+action1 | Action1 | action1* | action1* | action1_* | a1agent
+tactical-rmm | Tactical RMM | amidaware* | tactical rmm*; tacticalrmm* | tacticalrmm*; tacticalagent* | tacticalrmm*; tacticalagent*
+kaseya | Kaseya | kaseya* | kaseya*; pulseway*; pc monitor agent* | agentmon.exe; kausrtsk.exe; kaupdhlp.exe; pcmonitorsrv.exe; pcmonitormanager.exe; pulseway* | kaseya*; pulseway*; pc monitor
+datto-rmm | Datto RMM | | datto rmm*; centrastage* | cagservice.exe; aemagent.exe; datto_rmm* | cagservice
+n-able | N-able | | advanced monitoring agent*; take control agent*; *n-able take control*; *solarwinds take control*; *msp anywhere*; beanywhere*; basupport* | basup*.exe; baseclient.exe; agent_*_rw.exe | advanced monitoring agent*; basupport*; basupsrvc*
+syncro | Syncro | servably* | syncro; syncrolive*; syncro live* | syncro.*.exe; syncrosetup*.exe; syncrolive.*.exe; kabuto.*.exe; kabutosetup*.exe | syncro; syncrolive*; kabuto*
+level | Level | level software* | | level-windows*; level-remote-control* | level
+isl-online | ISL Online | isl online*; xlab* | isl light*; isl alwayson*; isl online* | isllight*; islalwayson* | isl light*; isl alwayson*; islalwayson*
+getscreen | Getscreen.me | getscreen*; point b ltd*; kopetra* | getscreen* | getscreen* | getscreen*
+iperius-remote | Iperius Remote | | iperius remote*; iperiusremote* | iperiusremote*; iperius remote* | iperius remote*; iperiusremote*
+alpemix | Alpemix | teknopars* | alpemix* | alpemix* | alpemix*
+todesk | ToDesk | | todesk; todesk ?* | todesk.exe; todesk_*.exe; todesk-*.exe | todesk; todesk?service*
+sunlogin | SunLogin / AweSun | 上海贝锐*; aweray*; oray* | sunlogin*; awesun*; aweray*; 向日葵* | sunlogin*; awesun*; aweray*; orayremote* | sunlogin*; awesun*; aweray*; orayremote*
+dameware | DameWare | dameware* | *dameware* | dwrcs.exe; dwrcst.exe; dwrcc.exe; dntus*.exe; dameware*; solarwinds-dameware* | dwmrcs; dameware*
+beyondtrust | BeyondTrust / Bomgar | bomgar* | bomgar*; beyondtrust remote*; beyondtrust jump*; beyondtrust support*; beyondtrust privileged remote* | bomgar* | bomgar*
+simplehelp | SimpleHelp | simplehelp* | simplehelp* | simplehelp*; simplegatewayservice.exe; remote access.exe | simplehelp*
+fixme-it | FixMe.IT | techinline* | fixme.it*; fixmeit*; setme; setme client*; setme unattended*; techinline* | fixmeit*; tiexpert*.exe; ticlientcore.exe; ticlienthelper*.exe; tinclient*.exe; tinunattended*.exe; setme_client.exe | fixmeit*; tinclient*
+jump-desktop | Jump Desktop | phase five*; phasefive* | jump desktop* | jumpdesktop*; jumpconnect*.exe; jumpclient.exe; jumpservice.exe; jumpupdater.exe | jump desktop*; jumpconnect*
+distant-desktop | Distant Desktop | distant software*; distant desktop* | distant desktop* | distant-desktop*; distantdesktop*; ddsystem.exe | distant desktop*
+helpwire | HelpWire | | helpwire* | helpwire* | helpwire*
+showmypc | ShowMyPC | showmypc* | showmypc* | showmypc*; smpcsetup* | showmypc*
+remoteview | RemoteView / RemoteCall | rsupport* | remoteview*; remotecall* | rvagent.exe; rvagtray.exe; rcmgrsvc.exe; rcengmgru.exe; remotecall* | remoteview*; rcmgrsvc*
+anyplace-control | Anyplace Control | anyplace control* | anyplace control* | apc_host.exe; apc_admin.exe; anyplacecontrol* | anyplace control*
+netop | Netop / Impero Connect | netop; netop ?*; impero solutions*; danware* | netop; netop ?*; impero connect* | nhostsvc.exe; nhstw32.exe; ngstw32.exe; nldrw32.exe; imperoclient*.exe; netop-*; netop_*; netophost*; netopguest* | netop ?*; netop-*; netophost*
+netsupport | NetSupport | netsupport* | netsupport* | pcictlui.exe; pcicfgui*.exe; remcmdstub.exe; netsupport* | client32; netsupport*
+mikogo | Mikogo | mikogo* | mikogo* | mikogo* | mikogo*
+aspia | Aspia | aspia*; dmitry chapyshev* | aspia* | aspia* | aspia*
+rudesktop | RuDesktop | | rudesktop* | rudesktop* | rudesktop*
+fleetdeck | FleetDeck | fleetdeck* | fleetdeck* | fleetdeck* | fleetdeck*
+laplink | Laplink | | laplink everywhere*; laplink gold* | laplinkeverywhere*; laplink-everywhere*; llrcservice.exe | laplink everywhere*
+ezhelp | ezHelp | | ezhelp* | ezhelp* | ezhelp*
+trustconnect | TrustConnect | trustconnect* | trustconnect* | trustconnect*; docconnect.agent.exe | trustconnect*
+seetrol | Seetrol | | seetrol* | seetrol* | seetrol*
+remotepass | RemotePass | | remotepass* | remotepass*; rpaccess.exe; rpwhostscr.exe | remotepass*
+desktopnow | DesktopNow | | desktopnow* | desktopnow* | desktopnow*
+instant-housecall | Instant Housecall | instant housecall* | instant housecall* | instanthousecall*; ihcserver.exe; hsloader.exe | instant housecall*; ihcserver*
+parallels-access | Parallels Access | | parallels access* | parallelsaccess*; prl_deskctl_*.exe | parallels access*
+itarian | ITarian | itarian* | itarian*; comodo remote control*; comodo client - communication* | itsmagent.exe; itsmservice.exe; itsmrsp.exe; comodoremotecontrol*; itarian* | itsmservice; itarian*
+immybot | ImmyBot | immybot*; immense networks* | immybot* | immyagent.exe; immyupdater.exe; immybot* | immybot*
+manageengine | ManageEngine | | manageengine* | manageengine_*; dcagentservice.exe; uemsagent*.exe; dcagent*.msi; uemsagent*.msi | manageengine*
+rdp-wrapper | RDP Wrapper | | rdp wrapper* | rdpwinst.exe; rdpwrap*; rdpconf.exe | rdpwrap*
+msp360 | MSP360 Connect | | msp360 connect*; msp360 remote*; msp360 (cloudberry) connect*; msp360 (cloudberry) remote*; msp360 rmm*; cloudberry remote* | cloudra*.exe | cloudra*; msp360 remote*; msp360 connect*
+gotohttp | GotoHTTP | | gotohttp* | gotohttp* | gotohttp*
+veyon | Veyon | veyon* | veyon* | veyon*.exe | veyon*
+xeox | Xeox | hs2n* | xeox* | xeox* | xeox*
+remotely | Remotely | | remotely agent*; remotely desktop* | remotely_agent.exe; remotely_desktop.exe; remotely_installer*.exe | remotely_service
+pdq-connect | PDQ Connect | | pdq connect*; pdqconnect* | pdq-connect*; pdqconnect* | pdq connect*; pdqconnect*
+jumpcloud | JumpCloud | | jumpcloud; jumpcloud agent*; jumpcloud remote*; jumpcloud assist* | jumpcloud-agent*; jumpcloudagent*; jumpcloud-assist*; jcagent*.msi | jumpcloud-agent*; jumpcloud agent*; jumpcloud-assist*; jumpcloud assist*
+tsplus | TSplus | tsplus* | tsplus*; terminal service plus* | tsplus*; setup-tsplus* | tsplus*
+thinfinity | Thinfinity | cybele software* | thinfinity* | thinfinity* | thinfinity*
+wayk | Wayk | | wayk* | wayk*.exe; wayk*.msi | wayk*
+deskin | DeskIn | | deskin; deskin remote* | deskin.exe; deskin_*.exe | deskin*service*
+avica | Avica | | avica; avica remote* | avica.exe; avica_*.exe | avica*service*
+airdroid-support | AirDroid Remote Support | | airdroid remote support* | airdroidremotesupport*; airdroid_remote_support* | airdroidremotesupport*; airdroid remote support*
+sunshine | Sunshine / Moonlight | lizardbyte*; moonlight game streaming* | moonlight game streaming*; luminalshine*; vibeshine*; vibepollo* | sunshine.exe; sunshinesvc.exe; sunshine-windows*.exe; moonlight.exe; moonlightsetup*.exe | sunshineservice
+join-me | join.me | | join.me* | join.me*.exe | join.me*
+pcanywhere | pcAnywhere | | *pcanywhere* | awhost32.exe; winaw32.exe; awrem32.exe | awhost32
+goverlan | Goverlan | goverlan* | goverlan* | goverlan*; goverrmc.exe; goverrms.exe; govagent*.exe; govreachclient.exe; govsrv*.exe | goverlan*
+superops | SuperOps | superops* | superops* | superops* | superops*
+remotetopc | RemoteToPC | | remotetopc* | remotetopc* | remotetopc*
+fastviewer | FastViewer | fastviewer* | fastviewer* | fastviewer*; fastclient.exe; fastmaster.exe | fastviewer*
+pcvisit | pcvisit | pcvisit* | pcvisit* | pcvisit* | pcvisit*
+remote-help | Microsoft Remote Help | | remote help | remotehelp.exe; remotehelpinstaller*.exe |
+
+hp-anyware | HP Anyware / ZCentral Remote Boost | teradici* | hp anyware*; *pcoip*; teradici*; *zcentral remote boost*; *remote graphics sender*; *remote graphics receiver* | pcoip*.exe; pcoip*.msi; rgreceiver.exe; rgsender*.exe | pcoip*; rgsender*
+amazon-dcv | Amazon DCV | | amazon dcv*; nice dcv* | dcvserver.exe; dcvagent.exe; dcvviewer.exe; nice-dcv-*; amazon-dcv-* | dcvserver
+acronis-connect | Acronis Cyber Protect Connect | | acronis cyber protect connect*; remotix* | acroniscyberprotectconnect*; remotix* | acroniscyberprotectconnect*; acronis cyber protect connect*; remotix*
+remote-it | Remote.It | remot3.it*; remote.it* | remoteit; remoteit ?*; remote.it* | remoteit*.exe; remote.it*; remote-it-* | remoteit*; remote.it*
+uu-remote | UU Remote | | uu remote*; *uu远程* | uuremote*; uu远程*; gameviewerserver.exe; gameviewerservice.exe | uuremote*; gameviewerservice
+asklink | AskLink | 上海控控* | asklink*; 连连控* | asklink*; 连连控* | asklink*
+raylink | RayLink |  | raylink* | raylink* | raylink*
+stardesk | StarDesk |  | stardesk* | stardesk* | stardesk*
+crossdesk | CrossDesk |  | crossdesk* | crossdesk* | crossdesk*
+reemo | Reemo | reemo sas* | reemo; reemo ?* | reemo.exe; reemo-*.exe; reemo_*.exe; reemo setup*.exe; reemod*.exe | reemo; reemod*
+remio | Remio | | remio; remio host*; remio client* | remiohost*; remio host*; remioclient*; remio client* | remiohost*; remio host*
+remotly | Remotly |  | remotly* | remotly* | remotly*
+khelpdesk | KHelpDesk | khelpdesk* | khelpdesk* | khelpdesk* | khelpdesk*
+rockdesk | RockDesk |  | rockdesk* | rockdesk* | rockdesk*
+nagaldesk | NagalDesk |  | nagaldesk* | nagaldesk* | nagaldesk*
+deskprime | DeskPrime | deskprime* | deskprime* | deskprime* | deskprime*
+desksail | DeskSail |  | desksail* | desksail* | desksail*
+tidedesk | TideDesk |  | tidedesk* | tidedesk* | tidedesk*
+venadesk | VenaDESK |  | venadesk* | venadesk* | venadesk*
+mydeskviewer | MyDeskViewer |  | mydeskviewer* | mydeskviewer* | mydeskviewer*
+subnetdesk | SubnetDesk |  | subnetdesk* | subnetdesk* | subnetdesk*
+remotemydesktop | RemoteMyDesktop |  | remotemydesktop* | remotemydesktop* | remotemydesktop*
+remotedeck | RemoteDeck |  | remotedeck* | remotedeck* | remotedeck*
+desktop-deck | Desktop Deck | | desktop deck* | desktopdeck*; desktop deck*; desktop-deck* | desktopdeck*; desktop deck*
+navarolink | navarolink | navarodesk* | navarolink*; navarodesk* | navarolink*; navarodesk* | navarolink*; navarodesk*
+nuvirahub | NuviraHub |  | nuvirahub* | nuvirahub* | nuvirahub*
+open0 | Open0 | open0 | open0 | open0.exe; open0-*.exe; open0_*.exe; open0 setup*.exe; open0-*.msi | open0; open0?service*
+oxolan | Oxolan | oxolan* | oxolan* | oxolan* | oxolan*
+pairux | PairUX |  | pairux* | pairux* | pairux*
+remvya | Remvya |  | remvya* | remvya* | remvya*
+tez-connect | Tez Connect | | tez connect*; tezconnect* | tezconnect*; tez connect*; tez-connect* | tezconnect*; tez connect*
+yilink | YiLink |  | yilink* | yilink* | yilink*
+remsupp | RemSupp |  | remsupp* | remsupp* | remsupp*
+pilixo | Pilixo | pilixo* | pilixo* | pilixo* | pilixo*
+helpbeam | HelpBeam | helpbeam* | helpbeam* | helpbeam* | helpbeam*
+helpu | helpU | helpu inc* | helpu; helpu agent*; helpu client*; helpu viewer* | helpu_*.exe; helpumanager.exe; helpuupdater.exe | helpu_*; helpumanager*
+any-support | Any Support | koino* | anysupport*; any support | anysupport* | anysupport*
+screen2screen | Screen2Screen | | screen2screen* | screen2screen* | screen2screen*
+screenmeet | ScreenMeet | screenmeet* | screenmeet* | screenmeet* | screenmeet*
+zoom-remote-control | Zoom for support teams | | zoomremotecontrol* | zoomremotecontrol* | zoomremotecontrol*
+deskroll | DeskRoll / SkyFex | deskroll*; skyfex* | deskroll*; skyfex* | deskroll*; skyfex* | deskroll*; skyfex*
+im-intouch | I'm InTouch | 01 communique* | i'm intouch*; im intouch* | i'm intouch*; imintouch* | i'm intouch*; imintouch*
+intelliadmin | IntelliAdmin | intelliadmin* | intelliadmin* | intelliadmin* | intelliadmin*
+beamyourscreen | BeamYourScreen | beamyourscreen* | beamyourscreen* | beamyourscreen* | beamyourscreen*
+turbomeeting | TurboMeeting |  | turbomeeting* | turbomeeting* | turbomeeting*
+ehorus | eHorus / Pandora RC | ehorus* | ehorus*; pandora rc* | ehorus*; pandorarc* | ehorus*; pandorarc*
+ericom | Ericom | | ericom connect*; ericom accessnow* | ericomconnect*; ericom accessnow*; ericomaccessnow* | ericom connect*; ericom accessnow*
+vspatial | vSpatial | vspatial* | vspatial* | vspatial* | vspatial*
+duet | Duet Display | | duet display*; duet remote desktop* | duetdisplay*; duet display*; duetsetup*; duetdisp.exe | duet display*; duetdisplay*
+nnstream | nnStream | | nnstream* | nnstream* | nnstream*
+unified-remote | Unified Remote | unified intents* | unified remote* | remoteserverwin.exe; unifiedremote*; unified remote* | unified remote*; unifiedremote*
+wifi-mouse | WiFi Mouse | | wifimouse*; wifi mouse*; mouse server | wifimouse* | wifimouse*
+pc-remote-control | PCRemoteControl | | pcremotecontrol* | pcremotecontrol* | pcremotecontrol*
+
+# Agents for managing many computers, most of them with remote control.
+landesk | Ivanti / LANDESK | landesk* | landesk*; ivanti remote control* | issuser.exe; landesk*; ivantiremotecontrol*; agentlessrc.exe | issuser; landesk*; ivanti remote control*
+automox | Automox | automox* | automox* | automox*; amagent.exe | automox*; amagent
+hexnode | Hexnode | hexnode* | hexnode* | hexnode* | hexnode*
+sysaid | SysAid | sysaid* | sysaid* | sysaid* | sysaid*
+domotz | Domotz | domotz* | domotz* | domotz* | domotz*
+netlock-rmm | NetLock RMM | 0x101 cyber* | netlock rmm*; netlock_rmm* | netlock_rmm*; netlock rmm*; netlock-rmm* | netlock_rmm*; netlock rmm*
+gorelo | Gorelo | gorelo* | gorelo* | gorelo* | gorelo*
+lunixar | Lunixar | lunixar* | lunixar* | lunixar* | lunixar*
+openuem | OpenUEM | openuem* | openuem* | openuem* | openuem*
+openframe | OpenFrame | flamingo ai* | openframe client*; openframe agent* | openframe-client*; openframe-agent*; openframe_client* | openframe-client*; openframe client*; openframe agent*
+optanik | Optanik | | optanik; optanik agent*; optanik client*; optanik remote* | optanik.exe; optanik-agent*; optanikagent*; optanik-setup*; optanik_*.exe | optanik; optanik?agent*; optanikagent*
+quantix | Quantix | quantix corp* | quantix remoto*; quantix rmm* | quantixremoto*; quantix-remoto*; quantixrmm*; quantix-rmm*; quantix rmm*; quantix remoto* | quantix*remoto*; quantix*rmm*
+bluetrait | Bluetrait | bluetrait* | bluetrait* | bluetrait* | bluetrait*
+controlr | ControlR | | controlr; controlr.agent*; controlr.desktop*; controlr agent* | controlr.agent*; controlr.desktop* | controlr.agent*; controlr agent*
+panorama9 | Panorama9 | panorama9* | panorama9* | p9agent*; panorama9* | p9agent*; panorama9*
+optitune | OptiTune | | optitune* | optitune*; otservice.exe; otpowershell.exe | optitune*
+naverisk | Naverisk | naverisk* | naverisk* | naverisk* | naverisk*
+server-eye | Server-Eye | | server-eye*; servereye* | servereye*; server-eye* | servereye*; server-eye*
+syspectr | O&O Syspectr | | *syspectr* | oosyspectr*; syspectr* | *syspectr*
+zecurit | Zecurit | zecurit* | zecurit* | zecurit* | zecurit*
+senso | Senso | | senso.cloud*; senso client* | sensoclient*.exe; sensoclient*.msi; sensoservice.exe | sensoservice; senso.cloud*
+rport | RPort | | rport; rport client* | rport.exe; rport-*.exe; rport_*.msi | rport
+nezha | Nezha | | nezha agent*; nezha monitoring* | nezha-agent*; nezha_agent* | nezha-agent*; nezha_agent*
+rg-supervision | RG Supervision | rg syst* | rg supervision*; rg system* | rg_supervision*; rg-supervision* | rg-supervision*; rg supervision*
+rmmmax | RMMmax |  | rmmmax* | rmmmax* | rmmmax*
+wezops | WezOps | wezops* | wezops* | wezops* | wezops*
+askclyde | AskClyde |  | askclyde* | askclyde* | askclyde*
+tekfix | LanmarkTekFix | | lanmarktekfix* | lanmarktekfix*; lanmark-tekfix* | lanmarktekfix*
+teramind | Teramind | teramind* | teramind* | teramind*; tmagentsvc.exe | tsvchst; teramind*
+kickidler | Kickidler | kickidler* | kickidler* | kickidler*; grabbertt*.msi; grabberem*.msi | kickidler*
+net-monitor | Net Monitor for Employees | | net monitor for employees* | nmep_*.exe; net monitor for employees*; netmonitorforemployees* | nmep_*; net monitor for employees*
+
+# Programs for opening other computers.
+mremoteng | mRemoteNG | | mremoteng* | mremoteng* |
+rdcman | Remote Desktop Connection Manager | | remote desktop connection manager* | rdcman*.exe; rdcman*.msi |
+royal-ts | Royal TS | royal apps* | royal ts* | royalts* |
+devolutions | Remote Desktop Manager | | remote desktop manager*; devolutions remote desktop manager*; devolutions launcher* | remotedesktopmanager*; setup.remotedesktopmanager* |
+mobaxterm | MobaXterm | mobatek* | mobaxterm* | mobaxterm* |
+freerdp | FreeRDP | | freerdp* | wfreerdp*.exe; sdl?freerdp*.exe; sdl-freerdp*.exe; freerdp* |
+virtviewer | VirtViewer | | virtviewer*; virt-viewer*; virt viewer* | virt-viewer*; virtviewer*; remote-viewer.exe |
+thinlinc | ThinLinc | cendio* | thinlinc* | tlclient.exe; tl-*-client-windows*.exe; thinlinc* |
+xpra | Xpra | | xpra; xpra ?* | xpra.exe; xpra_*.exe; xpra-*.exe; xpra-*.msi |
+rabbit-remote-control | Rabbit Remote Control | | rabbit remote control*; rabbitremotecontrol* | rabbitremotecontrol* |
+microsoft-remote-desktop | Microsoft's app for remote desktops | | remote desktop; microsoft remote desktop*; windows app | msrdc.exe; msrdcw.exe; windowsapp.exe |

@@ -41,9 +41,10 @@ they allow, can connect, updates that a Windows computer gets by itself from
 the control panel, a link for somebody who forgot the password, recordings of
 visits when the control panel asks for them, printing on the printer next to
 you, the health of a computer for the administrators, a button to ask for help,
-letting a coworker in with one click, drawing on the other screen, and a restart
-in safe mode for administrators. The phone apps have pages of their own, lock
-themselves, and cannot be opened from another computer.
+letting a coworker in with one click, drawing on the other screen, a restart in
+safe mode for administrators, and a search for other remote access tools on a
+computer, which the administrators can turn off. The phone apps have pages of
+their own, lock themselves, and cannot be opened from another computer.
 
 It is distributed under the GNU Affero General Public License, version 3,
 in the hope that it will be useful, but WITHOUT ANY WARRANTY.

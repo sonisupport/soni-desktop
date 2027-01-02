@@ -39,14 +39,17 @@ INSTEAD = {
     'src/whiteboard/windows.rs': 'd7354f564e1521c557afc6d78d6b368bf4ae3dda54876d7850d9e954ccbb5060',
 }
 
-# The parts of Windows that the printing modules and the wake module use.
+# The parts of Windows that the modules for printing, waking and remote access tools use.
 WINDOWS_PARTS = (
     'Data_Pdf', 'Foundation', 'Storage_Streams', 'Win32_Graphics_Direct2D_Common',
     'Win32_Graphics_Direct3D', 'Win32_Graphics_Direct3D11', 'Win32_Graphics_Dxgi_Common',
     'Win32_Graphics_Gdi', 'Win32_Graphics_Imaging', 'Win32_Graphics_Printing',
-    'Win32_Graphics_Printing_PrintTicket', 'Win32_Storage_Xps', 'Win32_Storage_Xps_Printing',
-    'Win32_System_Com_StructuredStorage', 'Win32_System_Ole', 'Win32_System_Power',
-    'Win32_System_RemoteDesktop', 'Win32_System_Variant', 'Win32_System_WinRT_Pdf',
+    'Win32_Graphics_Printing_PrintTicket', 'Win32_NetworkManagement_IpHelper',
+    'Win32_Security_Cryptography', 'Win32_Security_Cryptography_Catalog',
+    'Win32_Security_WinTrust', 'Win32_Storage_Xps', 'Win32_Storage_Xps_Printing',
+    'Win32_System_Com_StructuredStorage', 'Win32_System_Ioctl', 'Win32_System_Ole',
+    'Win32_System_Power', 'Win32_System_RemoteDesktop', 'Win32_System_Services',
+    'Win32_System_Variant', 'Win32_System_WinRT_Pdf',
 )
 
 # What a message of the base program says in plain words. The program itself
@@ -2675,4 +2678,9 @@ class _ControlMenu extends StatelessWidget {
       ));
     }
 """, 1),
+        # 16. Other remote access tools, such as AnyDesk: the computer looks for them, and keeps
+        # those off that the administrators do not want. Only the talk with the console uses it.
+        ('src/lib.rs', '#[cfg(any(windows, test))]\nmod soni_safemode;\n',
+         '#[cfg(any(windows, test))]\nmod soni_safemode;\n'
+         '#[cfg(any(windows, test))]\nmod soni_tools;\n', 1),
     ]
