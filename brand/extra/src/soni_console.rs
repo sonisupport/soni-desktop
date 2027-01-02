@@ -1,6 +1,6 @@
 //! What the console asks of this computer between two check-ins, and what this computer tells
-//! it: how busy it is, whether it can be woken from outside, and the names of the running
-//! programs while an administrator looks at them.
+//! it: how busy it is, whether it can be woken from outside, the names of the running programs
+//! while an administrator looks at them, and which other remote access tools it has.
 //!
 //! The console decides what it wants. Without a word from it nothing is measured and nothing
 //! is told.
@@ -100,6 +100,10 @@ pub fn tell(check_in: &mut Value) {
     }
     check_in["let"] = crate::soni_help::told();
     #[cfg(windows)]
+    if let Some(tools) = crate::soni_tools::tell() {
+        check_in["tools"] = tools;
+    }
+    #[cfg(windows)]
     crate::soni_safemode::visited();
 }
 
@@ -110,6 +114,8 @@ pub fn hear(answer: &mut HashMap<&str, Value>) {
     crate::soni_health::hear(answer.remove("health").as_ref());
     crate::soni_wake::hear(answer.remove("wake").as_ref());
     crate::soni_help::hear(answer.remove("help").as_ref());
+    #[cfg(windows)]
+    crate::soni_tools::hear(answer.remove("tools").as_ref());
     let orders = answer.remove("orders").unwrap_or_default();
     for order in serde_json::from_value::<Vec<Order>>(orders).unwrap_or_default() {
         if desk().is_new(order.n) {
@@ -134,6 +140,10 @@ pub fn name() -> Option<String> {
 
 /// True while the console waits for something, so the next check-in should not take a while.
 pub fn hurry() -> bool {
+    #[cfg(windows)]
+    if crate::soni_tools::hurry() {
+        return true;
+    }
     !desk().answers.is_empty() || crate::soni_health::looked_at() || crate::soni_help::hurry()
 }
 

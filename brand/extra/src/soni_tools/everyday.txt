@@ -1,0 +1,109 @@
+# Programs that are not remote access tools: this app itself, parts of Windows, and what an office
+# like this one works with. Nothing in list.txt may fit one of them, and neither may a tool that is
+# added in the console. One line each:
+#   makers | what it calls itself | file names | service names
+# More than one word in a field: with ; between them.
+
+# This app itself, its service, its installer and the tool that repairs it.
+Soni Interiors | Soni Desktop; Soni Desktop Service | SoniDesktop.exe; sonidesktop.exe | SoniDesktop
+Soni Interiors | Soni Desktop | Soni-Desktop-Windows-install (1).exe |
+Soni Interiors | Soni Desktop Troubleshooter | SoniDesktopTroubleshooter.exe |
+
+# Parts of Windows.
+Microsoft Corporation | Remote Desktop Connection; Microsoft® Windows® Operating System | mstsc.exe |
+Microsoft Corporation | Remote Desktop Services | svchost.exe | TermService
+Microsoft Corporation | Remote Access Connection Manager | svchost.exe | RasMan
+Microsoft Corporation | Remote Registry | svchost.exe | RemoteRegistry
+Microsoft Corporation | Windows Explorer; Windows Command Processor; Windows PowerShell | explorer.exe; cmd.exe; powershell.exe; pwsh.exe; conhost.exe; WindowsTerminal.exe |
+Microsoft Corporation | Windows Logon Application; Client Server Runtime Process; Local Security Authority Process | winlogon.exe; csrss.exe; lsass.exe; services.exe; smss.exe; wininit.exe; logonui.exe; userinit.exe |
+Microsoft Corporation | Desktop Window Manager; Task Manager; Registry Editor; Host Process for Windows Tasks | dwm.exe; taskmgr.exe; regedit.exe; taskhostw.exe; sihost.exe; ctfmon.exe; RuntimeBroker.exe; dllhost.exe |
+Microsoft Corporation | Windows host process (Rundll32); Windows® installer; Spooler SubSystem App | rundll32.exe; msiexec.exe; spoolsv.exe; printfilterpipelinesvc.exe | Spooler; msiserver
+Microsoft Corporation | Microsoft Defender Antivirus; Antimalware Service Executable; Windows Security | MsMpEng.exe; NisSrv.exe; SecurityHealthService.exe; SecurityHealthSystray.exe | WinDefend; WdNisSvc; SecurityHealthService
+Microsoft Corporation | Windows Update; Windows Firewall; Windows Event Log; DHCP Client; DNS Client; Workstation; Server | wuauclt.exe; usoclient.exe; tiworker.exe; trustedinstaller.exe | wuauserv; MpsSvc; EventLog; Dhcp; Dnscache; LanmanWorkstation; LanmanServer; Winmgmt; Schedule
+Microsoft Corporation | Microsoft OneDrive | OneDrive.exe; FileCoAuth.exe |
+Microsoft Corporation | Microsoft Teams | ms-teams.exe; Teams.exe |
+Microsoft Corporation | Microsoft 365 Apps for business - en-us; Microsoft Office | WINWORD.EXE; EXCEL.EXE; POWERPNT.EXE; OUTLOOK.EXE; olk.exe; OfficeClickToRun.exe | ClickToRunSvc
+Microsoft Corporation | Microsoft Edge; Microsoft Edge Update; Microsoft Edge WebView2 Runtime | msedge.exe; msedgewebview2.exe; MicrosoftEdgeUpdate.exe | edgeupdate; MicrosoftEdgeElevationService
+Microsoft Corporation | Microsoft SQL Server; Microsoft Visual C++ 2015-2022 Redistributable (x64) | sqlservr.exe; vc_redist.x64.exe | MSSQLSERVER
+
+# Programs of an office like this one.
+Intuit, Inc. | QuickBooks Desktop Pro 2024 | QBW.EXE; QBW32.EXE; qbupdate.exe; QBDBMgrN.exe | QuickBooksDB34
+Intuit, Inc. | QuickBooks Web Connector | QBWebConnector.exe; QBCFMonitorService.exe | QBCFMonitorService
+Intuit, Inc. | QuickBooks Remote Data Sharing | RDSServerConfig.exe |
+Google LLC | Google Chrome; Google Updater | chrome.exe; GoogleUpdate.exe; updater.exe | GoogleChromeElevationService; gupdate
+Google LLC | Google Drive | GoogleDriveFS.exe |
+Mozilla Corporation | Firefox; Mozilla Thunderbird | firefox.exe; thunderbird.exe | MozillaMaintenance
+Adobe Inc. | Adobe Acrobat (64-bit); Adobe Creative Cloud | Acrobat.exe; AcroRd32.exe; Creative Cloud.exe; AdobeUpdateService.exe | AdobeARMservice; AdobeUpdateService
+Zoom Video Communications, Inc. | Zoom Workplace; Zoom | Zoom.exe; CptHost.exe | ZoomCptService
+HP Inc. | HP Support Assistant; HP Smart; HP Scan | HPSupportAssistant.exe; HPScan.exe | HPSupportSolutionsFrameworkService; HPPrintScanDoctorService
+Dell Inc. | Dell SupportAssist; SupportAssist Remediation; Dell Command Update | SupportAssistAgent.exe; DellCommandUpdate.exe | SupportAssistAgent; DellClientManagementService
+Lenovo | Lenovo Vantage; Lenovo System Update | LenovoVantage.exe; tvsu.exe | LenovoVantageService; ImControllerService
+Brother Industries, Ltd. | Brother iPrint&Scan | Brother iPrint&Scan.exe; BrStMonW.exe | BrYNSvc
+SEIKO EPSON CORPORATION | Epson Scan 2; Epson Event Manager; Epson Software Updater | escndv.exe; EEventManager.exe; EPSDNMON.EXE | EPSON_PM_RPCV4_06; EpsonScanSvc
+Canon Inc. | Canon IJ Network Tool; Canon IJ Scan Utility | CNMNPUT.exe; SCANUTILITY.exe | IJPLMSVC
+Xerox Corporation | Xerox Desktop Print Experience; Xerox Scan Experience | XrxPrintExp.exe |
+Ricoh Company, Ltd. | RICOH Streamline NX; PaperStream Capture; ScanSnap Home | ScanSnapHome.exe; PfuSshMain.exe | SshdService
+Malwarebytes Inc. | Malwarebytes | MBAMService.exe; mbam.exe | MBAMService
+NortonLifeLock Inc. | Norton 360; Norton Security | NortonSvc.exe; NortonUI.exe | Norton 360; Norton Security
+McAfee, LLC | McAfee WebAdvisor; McAfee LiveSafe | servicehost.exe; mcshield.exe | McAfee WebAdvisor; mfemms
+Dropbox, Inc | Dropbox | Dropbox.exe; DropboxUpdate.exe | DbxSvc; dbupdate
+Box, Inc. | Box; Box Tools | Box.exe; BoxUI.exe | BoxUpdateSvc
+Slack Technologies, LLC | Slack | slack.exe |
+WhatsApp LLC | WhatsApp | WhatsApp.exe |
+Spotify AB | Spotify | Spotify.exe |
+Autodesk, Inc. | AutoCAD LT 2024; Autodesk Desktop App; Autodesk Access | acadlt.exe; acad.exe; AdskAccessCore.exe | AdskLicensingService
+Trimble Inc. | SketchUp Pro 2024 | SketchUp.exe; LayOut.exe |
+2020 Technologies Inc. | 2020 Design Live | 2020Design.exe |
+Chief Architect, Inc. | Chief Architect Premier X16 | Chief Architect Premier X16.exe |
+Logitech, Inc. | Logi Options+ | logioptionsplus.exe; logioptionsplus_agent.exe | LogiOptionsPlusService
+TechSmith Corporation | Snagit 2024 | Snagit32.exe; SnagitEditor.exe | TechSmith Uploader Service
+ToDesktop, Inc. | ToDesktop Builder | ToDesktop Builder.exe |
+Oracle Corporation | Java 8 Update 401 | javaw.exe; java.exe; jusched.exe |
+Simon Tatham | PuTTY release 0.81 (64-bit); SSH, Telnet, Rlogin, and SUPDUP client | putty.exe |
+Igor Pavlov | 7-Zip File Manager | 7zFM.exe; 7zG.exe |
+win.rar GmbH | WinRAR archiver | WinRAR.exe; UnRAR.exe |
+VideoLAN | VLC media player | vlc.exe |
+Apple Inc. | iTunes; iCloud for Windows; Bonjour | iTunes.exe; iCloudServices.exe; mDNSResponder.exe | Apple Mobile Device Service; Bonjour Service
+Realtek Semiconductor | Realtek HD Audio Universal Service | RtkAudUService64.exe | RtkAudioUniversalService
+Intel Corporation | Intel® Graphics Command Center; Intel(R) Management Engine Components | IGCC.exe; LMS.exe; igfxEM.exe | LMS; jhi_service; igccservice
+NVIDIA Corporation | NVIDIA Control Panel; NVIDIA GeForce Experience | nvcontainer.exe; nvcplui.exe | NVDisplay.ContainerLocalSystem
+Advanced Micro Devices, Inc. | AMD Software | RadeonSoftware.exe; AMDRSServ.exe | AMD External Events Utility
+Ring.com; Lorex; Hikvision | Ring; Lorex Cloud Client; iVMS-4200 | Ring.exe; iVMS-4200.exe |
+
+# Makers that also have a remote access tool.
+LogMeIn, Inc. | LogMeIn Hamachi; Hamachi Client Application | hamachi-2.exe; LogMeIn-Hamachi.msi | Hamachi2Svc
+LogMeIn, Inc. | GoToMeeting; GoTo Opener | g2mcomm.exe; GoTo Opener.exe |
+GoTo Technologies USA, LLC | GoTo | GoTo.exe |
+LogMeIn, Inc. | LMIGuardianSvc | LMIGuardianSvc.exe | LMIGuardianSvc
+Famatech Corp. | Radmin VPN; Advanced IP Scanner | RvRvpnGui.exe; Radmin_VPN_1.4.exe | RvControlSvc
+IDrive, Inc. | IDrive Online Backup | id_win.exe | IDriveService
+AOMEI International Network Limited | AOMEI Backupper Standard | Backupper.exe | Backupper Service
+ENTER S.R.L. | Iperius Backup | Iperius.exe | IperiusSvc
+Nanosystems S.r.l. | Uranium Backup | Uranium.exe | Uranium Backup
+ZOHO Corporation Private Limited | Zoho WorkDrive TrueSync; Zoho Books | ZohoWorkDriveTS.exe |
+Datto, LLC | Datto Workplace | DattoWorkplace.exe |
+Comodo Security Solutions, Inc. | COMODO Internet Security Premium | cis.exe | cmdagent
+Parallels International GmbH | Parallels Tools | prl_tools_service.exe | prl_tools
+PDQ.com Corporation | PDQ Deploy; PDQ Inventory | PDQDeployConsole.exe | PDQDeploy
+SyncRO Soft SRL | Oxygen XML Editor 26 | oxygen26.0.exe |
+Synology Inc. | Synology Drive Client | cloud-drive-ui.exe |
+JumpCloud Inc. | JumpCloud Password Manager | JumpCloud Password Manager.exe |
+Sand Studio | AirDroid; AirDroid Cast; AirDroid Business Desktop Client | AirDroid.exe; AirDroidCast.exe; AirDroidBiz.exe |
+Acronis International GmbH | Acronis Cyber Protect Home Office; Acronis True Image | TrueImage.exe | AcronisAgent; AcrSch2Svc
+Ivanti, Inc. | Ivanti Secure Access Client | Pulse.exe | PulseSecureService
+Zoom Video Communications, Inc. | Zoom Rooms; Zoom Outlook Plugin | ZoomRooms.exe; ZoomOutlookIMPlugin.exe |
+Hewlett-Packard Company | HP Wolf Security; HP Sure Click; HP Audio Switch | HPAudioSwitch.exe | HPAppHelperCap; HotKeyServiceUWP
+
+# Names that only look like one of these tools.
+WebMinds, Inc. | NetOptimizerTM | NetOptimizer.exe | NetOptimizerService
+Elgato | Stream Deck; Elgato Stream Deck | StreamDeck.exe |
+TmaxSoft | OpenFrame Studio | ofstudio.exe |
+Apache Software Foundation | OpenOffice 4.1.15 | soffice.exe; soffice.bin |
+
+# The way to the office that is not one of these tools.
+Tailscale Inc. | Tailscale | tailscale-ipn.exe; tailscaled.exe | Tailscale
+Cloudflare, Inc. | Cloudflare WARP; cloudflared | cloudflared.exe; Cloudflare WARP.exe | Cloudflared; CloudflareWARP
+
+# Names that many programs have. They would hit more than one wants.
+| Setup; Installer; Install; Update; Updater; Uninstall; Launcher; Helper; Assistant | setup.exe; install.exe; installer.exe; update.exe; updater.exe; uninstall.exe; launcher.exe; helper.exe; setup.msi; installer.msi | Update Service; Helper Service
+| Agent; Client; Server; Service; Viewer; Support; Remote; Host; Connect; Desktop; Application; Program; Manager; Tray; Monitor; Control; Access; Console | agent.exe; client.exe; server.exe; service.exe; viewer.exe; support.exe; remote.exe; host.exe; connect.exe; desktop.exe; app.exe; application.exe; program.exe; manager.exe; tray.exe; monitor.exe; control.exe; access.exe; console.exe; main.exe; start.exe; run.exe; tool.exe; test.exe; download.exe | Agent; Client; Server; Service; Support; Remote; Host; Manager; Monitor
