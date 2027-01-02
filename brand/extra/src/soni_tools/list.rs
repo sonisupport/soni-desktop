@@ -258,9 +258,13 @@ pub fn is_protected(makers: &[String]) -> bool {
     any(PROTECTED, makers)
 }
 
-/// True for every copy of this app, also for one that runs without being installed.
+/// True for every copy of this app, also for one that runs without being installed, and for its
+/// installers. Those up to 1.6.1 do not say who has made them.
 pub fn is_this_app(marks: &Marks) -> bool {
-    any(&["soni interiors*"], &marks.makers) && any(&["soni desktop*"], &marks.products)
+    let says_nobody = marks.makers.iter().all(|maker| maker.trim().is_empty());
+    any(&["soni desktop*"], &marks.products)
+        && (any(&["soni interiors*"], &marks.makers)
+            || (says_nobody && any(&["sonidesktop.exe"], &marks.files)))
 }
 
 /// True for the program with which Windows shows the windows of its own Linux. Its maker uses the
@@ -535,6 +539,9 @@ mod tests {
         assert!(!is_this_app(&marks("Somebody Ltd", "Soni Desktop", "sonidesktop.exe", "")));
         assert!(!is_this_app(&marks("Soni Interiors", "Something else", "sonidesktop.exe", "")));
         assert!(!is_this_app(&marks("", "", "sonidesktop.exe", "")));
+        // An installer up to 1.6.1.
+        assert!(is_this_app(&marks("", "Soni Desktop", "sonidesktop.exe", "")));
+        assert!(!is_this_app(&marks("", "Soni Desktop", "tool.exe", "")));
     }
 
     #[test]

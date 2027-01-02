@@ -279,10 +279,10 @@ public static class SoniDisc {
   Test-Until 'not one that waits only for its own computer, nor other ports, nor this app' 1 { -not (Get-Events | Where-Object { $_.port -in 5901, 12345, 21118 -or $_.place -eq $Own }) }
 
   # Started by hand from the download folder, and from among the temporary files.
-  Put Harmless.exe "$down\Loose.exe"; Put Harmless.exe "$temp\Helper.exe"; Put SoniDesktop.exe "$down\Soni-Desktop-guest.exe"
+  Put Harmless.exe "$down\Loose.exe"; Put Harmless.exe "$temp\Helper.exe"; Put SoniDesktop.exe "$down\Soni-Desktop-guest.exe"; Put Installer.exe "$down\Soni-Desktop-Windows-install.exe"
   Copy-Item "$env:SystemRoot\System32\PING.EXE" "$down\Listed.exe"
   $node = (Get-Command node.exe -ErrorAction SilentlyContinue).Source
-  Start-Process "$down\Loose.exe"; Start-Process "$temp\Helper.exe"; Start-Process "$down\Soni-Desktop-guest.exe"; Start-Process "$down\Listed.exe" '-t 127.0.0.1' -WindowStyle Minimized
+  Start-Process "$down\Loose.exe"; Start-Process "$temp\Helper.exe"; foreach ($n in 'guest', 'Windows-install') { Start-Process "$down\Soni-Desktop-$n.exe" }; Start-Process "$down\Listed.exe" '-t 127.0.0.1' -WindowStyle Minimized
   Test-Until 'a program without a signature from the download folder' 60 { (Get-Unsigned Loose.exe).name -eq 'Some Tool' }
   Test-Until 'one from among the temporary files' 30 { Get-Unsigned Helper.exe }
   if ($node) {
@@ -303,8 +303,8 @@ public static class SoniDisc {
   } catch { Say "      no disc here: $($_.Exception.Message)" }
   if ($disc) { Start-Process "$($disc):\Setup.exe"; Test-Until 'a program from a disc' 60 { Get-Unsigned Setup.exe } }
 
-  Test-Until 'not this app, not a part of Windows, not a signed program' 1 { -not (Get-Unsigned 'Soni-Desktop-guest.exe') -and -not (Get-Unsigned Listed.exe) -and -not (Get-Unsigned Signed.exe) }
-  Test-Until 'they still run' 1 { (Test-On Listed.exe) -and (Test-On Soni-Desktop-guest.exe) -and (-not $node -or (Test-On Signed.exe)) }
+  Test-Until 'not this app, not a part of Windows, not a signed program' 1 { -not (Get-Unsigned 'Soni-Desktop-*.exe') -and -not (Get-Unsigned Listed.exe) -and -not (Get-Unsigned Signed.exe) }
+  Test-Until 'they still run' 1 { (Test-On Listed.exe) -and (Test-On Soni-Desktop-guest.exe) -and (Test-On Soni-Desktop-Windows-install.exe) -and (-not $node -or (Test-On Signed.exe)) }
   Get-Process Loose | Stop-Process -Force; Start-Sleep 12; Start-Process "$down\Loose.exe"; Start-Sleep 20
   Test-Until 'each of them is told only once' 1 { @(Get-Unsigned Loose.exe).Count -eq 1 -and @(Get-Events listens | Where-Object port -eq 5900).Count -eq 1 }
   Test-Until 'and nothing is closed' 1 { (Test-On Loose.exe) -and (Test-On Helper.exe) -and (Test-On Harmless.exe '5900') }

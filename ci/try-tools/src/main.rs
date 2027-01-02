@@ -3,7 +3,8 @@
 //!
 //! It reads what the console wants from <folder>\want.json whenever that file changes ("silent"
 //! instead of JSON: the console cannot be reached; "nothing": it does not know about tools), and
-//! writes each report to <folder>\report.json and each event to the screen.
+//! writes each report to <folder>\report.json and each event to the screen. "console": the real
+//! one answers, through a program that carries <folder>\told.json there and brings answer.json.
 
 #[path = "../../../brand/extra/src/soni_tools/mod.rs"]
 mod soni_tools;
@@ -72,6 +73,7 @@ fn main() {
     let start = Instant::now();
     let (mut have, mut got) = (String::new(), 0);
     let mut searching = false;
+    let mut round = 0;
     while start.elapsed() < Duration::from_secs(most) {
         let want = std::fs::read_to_string(folder.join("want.json")).unwrap_or_default();
         // What the console has is a part of its answer, so the report of this round is old by now.
@@ -79,6 +81,23 @@ fn main() {
         match want.trim() {
             "silent" => {}
             "nothing" | "" => soni_tools::hear(None),
+            "console" => {
+                round += 1;
+                let text = json!({"round": round, "tools": told}).to_string();
+                std::fs::write(folder.join("told.new"), text).unwrap();
+                std::fs::rename(folder.join("told.new"), folder.join("told.json")).unwrap();
+                // Without an answer it hears nothing, as when the console cannot be reached.
+                let until = Instant::now() + Duration::from_secs(10);
+                while Instant::now() < until {
+                    let text = std::fs::read_to_string(folder.join("answer.json")).unwrap_or_default();
+                    let answer: Value = serde_json::from_str(&text).unwrap_or_default();
+                    if answer["round"] == json!(round) {
+                        soni_tools::hear(answer.get("tools").filter(|word| !word.is_null()));
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
             want => {
                 if let Some(told) = &told {
                     let at = start.elapsed().as_secs();
