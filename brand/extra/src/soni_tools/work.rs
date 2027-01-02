@@ -40,6 +40,12 @@ const OVER: Duration = Duration::from_secs(10 * 60);
 const QUIET: Duration = Duration::from_secs(3 * 60);
 /// More traces than this are not kept.
 const MOST_TRACES: usize = 300;
+/// And no longer places than this.
+const MOST_LETTERS: usize = 500;
+/// So many changes are written down for one tool. What has no room there is not changed.
+const MOST_STEPS: usize = 50;
+/// So long a tool may need to take itself off this computer.
+const REMOVES: Duration = Duration::from_secs(10 * 60);
 
 struct Desk {
     /// None while the console does not want anything.
@@ -196,6 +202,8 @@ fn load<T: DeserializeOwned>(name: &str) -> Option<T> {
     let read = serde_json::from_str(&note);
     if let Err(err) = &read {
         log::warn!("The note {name} about remote access tools cannot be read: {err}");
+        // It can be the only place where it says how everything was.
+        keep(&format!("{name} unread"), &note);
     }
     read.ok()
 }
@@ -244,6 +252,10 @@ struct Worker {
     emergency: bool,
     /// The tools that somebody has opened in an emergency.
     let_run: BTreeSet<String>,
+    /// Those whose services were started again for it, since this program runs.
+    started: BTreeSet<String>,
+    /// The programs that take a tool off this computer right now, and since when.
+    removers: HashMap<u32, Instant>,
     /// The last event about each tool.
     told: HashMap<String, Instant>,
     /// The tools that ran in the last round, with the numbers of their programs.
@@ -273,6 +285,8 @@ fn work() {
         // Whoever signs in restarts this program. That must not end an emergency.
         emergency: load("Emergency").unwrap_or_default(),
         let_run: load("LetRun").unwrap_or_default(),
+        started: BTreeSet::new(),
+        removers: HashMap::new(),
         told: HashMap::new(),
         ran: HashSet::new(),
         quiet: Instant::now(),
@@ -296,6 +310,7 @@ fn work() {
         if start.elapsed() > ROUND * 3 {
             // The computer was asleep. That does not count as silence of the console.
             desk.heard = Some(Instant::now());
+            desk.steady = None;
             desk.nothing = None;
         }
     }
@@ -303,8 +318,11 @@ fn work() {
 
 impl Worker {
     fn round(&mut self, wanted: &Wanted, silent: Duration, steady: Duration) {
-        if self.eyes.learn(&wanted.more) {
+        let is_learned = self.eyes.learn(&wanted.more);
+        if is_learned {
             self.quiet = Instant::now();
+            // Something that is off may be none of these tools any more.
+            self.compared = None;
         }
         let emergency = is_emergency(self.emergency, wanted.away, silent, steady);
         if emergency != self.emergency {
@@ -317,7 +335,7 @@ impl Worker {
         if emergency {
             self.let_run(wanted, &programs);
         } else {
-            self.keep_off(wanted, &programs);
+            self.keep_off(wanted, &programs, is_learned);
         }
         self.search(wanted);
         let programs = self.eyes.programs();
@@ -363,20 +381,24 @@ impl Worker {
     fn let_run(&mut self, wanted: &Wanted, programs: &[Program]) {
         for program in programs.iter().filter(|program| wanted.is_off(&program.trace.tool)) {
             let tool = &program.trace.tool;
-            if !self.let_run.insert(tool.clone()) {
-                continue;
+            // Windows can start again in the middle of an emergency. Then they stand still again.
+            if self.started.insert(tool.clone()) {
+                off::let_run(self.off.get(tool).map_or(&[][..], Vec::as_slice));
             }
-            keep("LetRun", &self.let_run);
-            off::let_run(self.off.get(tool).map_or(&[][..], Vec::as_slice));
-            self.event(event_about("let", &program.trace));
+            if self.let_run.insert(tool.clone()) {
+                keep("LetRun", &self.let_run);
+                self.event(event_about("let", &program.trace));
+            }
         }
     }
 
-    /// Closes what must not run here, and everything through which it starts by itself.
-    fn keep_off(&mut self, wanted: &Wanted, programs: &[Program]) {
+    /// Closes what must not run here, and everything through which it starts by itself. What is found
+    /// only because of a new description (`is_learned`) has not switched itself on again.
+    fn keep_off(&mut self, wanted: &Wanted, programs: &[Program], is_learned: bool) {
         let runs = |tool: &str| programs.iter().any(|program| program.trace.tool == tool);
         // What ran because of an emergency.
         let over = std::mem::take(&mut self.let_run);
+        self.started.clear();
         if !over.is_empty() {
             keep("LetRun", &self.let_run);
         }
@@ -391,10 +413,14 @@ impl Worker {
             || is_old(self.compared.as_ref(), COMPARE);
         // Whoever opens a tool may switch it on for the next start of Windows, too.
         self.opened = opened && !compare;
-        let ways = (compare && !wanted.off.is_empty()).then(|| {
+        let mut ways = (compare && !wanted.off.is_empty()).then(|| {
             self.compared = Some(Instant::now());
             self.eyes.ways()
         });
+        if ways.as_ref().map_or(false, |ways| self.let_go(ways)) {
+            // It can be another tool that must not run here either.
+            ways = Some(self.eyes.ways());
+        }
         for tool in &wanted.off {
             let is_first = !self.off.contains_key(tool);
             let is_second_try = self.stuck.contains_key(tool);
@@ -409,7 +435,7 @@ impl Worker {
                 log::info!("{name} is turned off on this computer");
                 continue;
             }
-            let is_again = worked && !is_second_try;
+            let is_again = worked && !is_second_try && !is_learned;
             if closed.is_none() && !is_again {
                 continue;
             }
@@ -438,6 +464,31 @@ impl Worker {
                 });
             }
         }
+    }
+
+    /// A tool can be described wrong at first, in the console or in the list. What was switched off
+    /// because of that gets back what it had. What is not in Windows' lists right now stays as it is:
+    /// somebody may not be signed in. True when there was something like that.
+    fn let_go(&mut self, ways: &[Trace]) -> bool {
+        let mut is_changed = false;
+        for (tool, steps) in &mut self.off {
+            let is_other = |step: &Step| {
+                let way = ways.iter().find(|way| step.is_of(&way.what));
+                way.map_or(false, |way| way.tool != *tool && look::is_settled(&way.place))
+            };
+            let all = std::mem::take(steps).into_iter();
+            let (other, rest): (Vec<Step>, Vec<Step>) = all.partition(is_other);
+            *steps = rest;
+            if !other.is_empty() {
+                log::info!("Something on this computer is not {tool} after all");
+                steps.extend(undo(tool, other));
+                is_changed = true;
+            }
+        }
+        if is_changed {
+            keep("Off", &self.off);
+        }
+        is_changed
     }
 
     /// Tells when somebody opens a tool that may run here.
@@ -503,12 +554,16 @@ impl Worker {
         if self.waits(tool) {
             return false;
         }
-        let open = Step::open(tool, ways.unwrap_or_default());
-        let known = self.off.get(tool);
-        let is_known = |step: &Step| known.iter().any(|known| known.iter().any(|one| one.is_about(step)));
-        let new: Vec<Step> = open.iter().filter(|step| !is_known(step)).cloned().collect();
+        let is_first = !self.off.contains_key(tool);
+        let known = self.off.get(tool).map_or(&[][..], Vec::as_slice);
+        let is_known = |step: &Step| known.iter().any(|one| one.is_about(step));
+        let all = Step::open(tool, ways.unwrap_or_default()).into_iter();
+        let (mut open, mut new): (Vec<Step>, Vec<Step>) = all.partition(is_known);
+        // Nobody could put back what is not written down.
+        new.truncate(MOST_STEPS.saturating_sub(known.len()));
+        open.extend(new.iter().cloned());
         // Also without any step. Then this tool is known to be off.
-        if known.is_none() || !new.is_empty() {
+        if is_first || !new.is_empty() {
             self.off.entry(tool.to_owned()).or_default().extend(new);
             if !keep("Off", &self.off) {
                 // Without the note, nobody could ever put this back.
@@ -535,8 +590,10 @@ impl Worker {
     /// Ends the programs of this tool, and gives back the first one that was running.
     fn close(&mut self, tool: &str) -> Option<Trace> {
         let mut closed = None;
-        for program in self.eyes.programs() {
-            if program.trace.tool != tool || program.is_remover() {
+        let programs = self.eyes.programs();
+        self.removers.retain(|pid, _| programs.iter().any(|program| program.pid == *pid));
+        for program in programs {
+            if program.trace.tool != tool || self.may_finish(&program) {
                 continue;
             }
             match off::end(&program) {
@@ -551,6 +608,12 @@ impl Worker {
             }
         }
         closed
+    }
+
+    /// True while a program takes its tool off this computer. What needs longer does something else.
+    fn may_finish(&mut self, program: &Program) -> bool {
+        program.is_remover()
+            && self.removers.entry(program.pid).or_insert_with(Instant::now).elapsed() < REMOVES
     }
 
     /// The name of a tool for people.
@@ -617,6 +680,7 @@ impl Worker {
     fn found(&mut self, scan: u64, look: Look) {
         let mut traces = look.traces;
         traces.truncate(MOST_TRACES);
+        traces.iter_mut().for_each(|trace| trace.place = cut(&trace.place));
         let names: BTreeSet<&str> = traces.iter().map(|trace| trace.name.as_str()).collect();
         log::info!("Remote access tools on this computer: {names:?}");
         let last = Last {
@@ -639,11 +703,13 @@ impl Worker {
         };
         let before = last.traces.len();
         for trace in programs.iter().map(|program| &program.trace).filter(|trace| is_find(trace)) {
+            let place = cut(&trace.place);
             let is_known = last.traces.iter().any(|known| {
-                known.tool == trace.tool && known.place.eq_ignore_ascii_case(&trace.place)
+                known.tool == trace.tool && known.place.eq_ignore_ascii_case(&place)
             });
             if !is_known && last.traces.len() < MOST_TRACES {
                 last.traces.push(Trace {
+                    place,
                     what: What::File,
                     ..trace.clone()
                 });
@@ -727,8 +793,21 @@ fn undo(tool: &str, mut steps: Vec<Step>) -> Vec<Step> {
 /// Puts everything back and forgets the notes, because this app is about to leave this computer.
 pub fn give_back() {
     let mut off: BTreeMap<String, Vec<Step>> = load("Off").unwrap_or_default();
-    for (tool, steps) in &mut off {
-        *steps = undo(tool, std::mem::take(steps));
+    let put_back = |off: &mut BTreeMap<String, Vec<Step>>| {
+        for (tool, steps) in off.iter_mut().filter(|(_, steps)| !steps.is_empty()) {
+            *steps = undo(tool, std::mem::take(steps));
+        }
+    };
+    put_back(&mut off);
+    // There is nobody any more who could wait until everybody has signed in again.
+    let left = off.values().flatten().filter_map(Step::person);
+    let people: BTreeSet<String> = left.map(str::to_owned).collect();
+    for person in people {
+        match off::Person::open(&person) {
+            // This part of the registry is closed again right after it.
+            Ok(_open) => put_back(&mut off),
+            Err(err) => log::warn!("The registry of a person does not open: {err}"),
+        }
     }
     off.retain(|_, steps| !steps.is_empty());
     if let Err(err) = look::machine().delete_subkey_all(place_of_notes()) {
@@ -738,6 +817,11 @@ pub fn give_back() {
         // That belongs to somebody who is not signed in. This app goes on with it if it comes back.
         keep("Off", &off);
     }
+}
+
+/// Nobody needs more of a place, and the notes stay small.
+fn cut(place: &str) -> String {
+    place.chars().take(MOST_LETTERS).collect()
 }
 
 /// Windows' own programs have a line of their own.

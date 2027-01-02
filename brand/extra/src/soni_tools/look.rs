@@ -14,9 +14,11 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ffi::c_void,
     fs,
+    io::{self, Read},
     os::windows::{fs::MetadataExt, process::CommandExt},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
+    ptr::null_mut,
     time::{Duration, Instant, UNIX_EPOCH},
 };
 use windows::{
@@ -62,6 +64,10 @@ const QUICK_ASSIST_FILE: &str = "quickassist.exe";
 const WINDOWS_NOW: &str = r"Microsoft\Windows\CurrentVersion";
 const STARTUP_FOLDER: &str = r"Microsoft\Windows\Start Menu\Programs\Startup";
 const SERVICES: &str = r"SYSTEM\CurrentControlSet\Services";
+/// Every person with a folder on this computer stands here.
+pub const PROFILES: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList";
+/// What Windows answers when something does not fit.
+pub const TOO_LONG: i32 = 234;
 
 /// The search for single files ends after so long or so many, whatever comes first.
 const LONGEST: Duration = Duration::from_secs(180);
@@ -69,6 +75,10 @@ const MOST_FILES: usize = 5000;
 /// Shortcuts and tasks are small. Whatever is larger is something else.
 const MOST_BYTES: u64 = 256 * 1024;
 const MOST_KNOWN: usize = 20_000;
+/// So many entries of one list are read. People can write some of these lists themselves.
+const MOST_LINES: usize = 2000;
+/// One of Windows' own tools that needs longer hangs.
+const LONGEST_RUN: Duration = Duration::from_secs(120);
 
 /// Folders in which no downloads end up, or far too many files.
 const LEFT_OUT: &[&str] = &[
@@ -93,8 +103,82 @@ pub fn users() -> RegKey {
     RegKey::predef(HKEY_USERS)
 }
 
+/// The kind and the bytes of a value in the registry. More than `most` bytes are an error, so
+/// nobody can fill the memory of this app.
+fn bytes_in(key: &RegKey, name: &str, most: usize) -> io::Result<(u32, Vec<u8>)> {
+    let name = HSTRING::from(name);
+    let (mut kind, mut length) = (0, most as u32);
+    let mut bytes = vec![0u8; most];
+    let result = unsafe {
+        winapi::um::winreg::RegQueryValueExW(
+            key.raw_handle(),
+            name.as_ptr(),
+            null_mut(),
+            &mut kind,
+            bytes.as_mut_ptr(),
+            &mut length,
+        )
+    };
+    if result != 0 {
+        return Err(io::Error::from_raw_os_error(result));
+    }
+    bytes.truncate(length as usize);
+    Ok((kind, bytes))
+}
+
 fn text(key: &RegKey, name: &str) -> String {
-    key.get_value(name).unwrap_or_default()
+    use winapi::um::winnt::{REG_EXPAND_SZ, REG_SZ};
+    /// No command line is longer.
+    const MOST: usize = 2 * 32_768;
+    match bytes_in(key, name, MOST) {
+        Ok((REG_SZ | REG_EXPAND_SZ, bytes)) => {
+            let letters = bytes.chunks_exact(2).map(|two| u16::from_le_bytes([two[0], two[1]]));
+            let letters: Vec<u16> = letters.take_while(|c| *c != 0).collect();
+            String::from_utf16_lossy(&letters)
+        }
+        _ => String::new(),
+    }
+}
+
+/// Windows' note whether something may start with it. A real one has 12 bytes.
+pub fn note_of(everybody: bool, list: &str, name: &str) -> io::Result<Vec<u8>> {
+    let (_, note) = bytes_in(&root(everybody).open_subkey(list)?, name, 64)?;
+    Ok(note)
+}
+
+/// The names of all values in a list. Everybody can write names of thousands of letters, and that is
+/// too much for winreg.
+fn names_in(key: &RegKey) -> Vec<String> {
+    /// Windows allows 16383.
+    const LONGEST_NAME: usize = 16 * 1024;
+    /// Nobody calls a program like that. The name would only fill the notes.
+    const TOO_MUCH: usize = 1024;
+    let mut names = Vec::new();
+    let mut name = vec![0u16; LONGEST_NAME];
+    for index in 0..MOST_LINES as u32 {
+        let mut length = name.len() as u32;
+        let result = unsafe {
+            winapi::um::winreg::RegEnumValueW(
+                key.raw_handle(),
+                index,
+                name.as_mut_ptr(),
+                &mut length,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+            )
+        };
+        // At the end of the list, too.
+        if result != 0 {
+            break;
+        }
+        let name = name.get(..length as usize).unwrap_or_default();
+        if name.len() <= TOO_MUCH {
+            names.push(String::from_utf16_lossy(name));
+        }
+    }
+    names
 }
 
 fn number(key: &RegKey, name: &str) -> Option<u32> {
@@ -107,13 +191,12 @@ fn people() -> Vec<String> {
     let person = |name: &String| {
         (name.starts_with("S-1-5-21-") || name.starts_with("S-1-12-1-")) && !name.contains('_')
     };
-    all.enum_keys().flatten().filter(person).collect()
+    read::good(all.enum_keys()).filter(person).collect()
 }
 
 /// Every person with a folder on this computer: the number in the registry and the folder.
 pub fn profiles() -> Vec<(String, PathBuf)> {
-    let list = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList";
-    let Ok(list) = machine().open_subkey(list) else {
+    let Ok(list) = machine().open_subkey(PROFILES) else {
         return Vec::new();
     };
     let folder = |name: String| {
@@ -121,7 +204,7 @@ pub fn profiles() -> Vec<(String, PathBuf)> {
         let is_person = name.starts_with("S-1-5-21-") || name.starts_with("S-1-12-1-");
         (is_person && !place.is_empty()).then(|| (name, PathBuf::from(whole(&place))))
     };
-    list.enum_keys().flatten().filter_map(folder).collect()
+    read::good(list.enum_keys()).filter_map(folder).collect()
 }
 
 /// The folder with Windows' own tools.
@@ -134,16 +217,56 @@ fn tools() -> ResultType<PathBuf> {
     }
 }
 
-/// Runs one of Windows' own tools without a window, and gives back what it says.
+/// Runs one of Windows' own tools without a window, and gives back what it says. One that hangs is
+/// ended after a while.
 pub fn run(name: &str, words: &[&str]) -> ResultType<Vec<u8>> {
-    let said = Command::new(tools()?.join(name))
+    let start = Instant::now();
+    let mut tool = Command::new(tools()?.join(name))
         .args(words)
         .creation_flags(winapi::um::winbase::CREATE_NO_WINDOW)
-        .output()?;
-    if !said.status.success() {
-        bail!("{name} {}: {:?}", words.join(" "), said.status.code());
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut out = tool.stdout.take();
+    let listen = move || {
+        let mut said = Vec::new();
+        if let Some(out) = &mut out {
+            out.read_to_end(&mut said).ok();
+        }
+        said
+    };
+    let listener = std::thread::Builder::new().name("soni_tools_run".to_owned()).spawn(listen)?;
+    let status = loop {
+        if let Some(status) = tool.try_wait()? {
+            break status;
+        }
+        if start.elapsed() > LONGEST_RUN {
+            tool.kill().ok();
+            bail!("{name} {} takes too long", words.join(" "));
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    };
+    if !status.success() {
+        bail!("{name} {}: {:?}", words.join(" "), status.code());
     }
-    Ok(said.stdout)
+    Ok(listener.join().unwrap_or_default())
+}
+
+/// True only when it is sure that there is no such task any more.
+pub fn is_task_gone(name: &str) -> bool {
+    let file = tools().map(|tools| tools.join("Tasks").join(name.trim_start_matches('\\')));
+    file.map_or(false, |file| matches!(file.try_exists(), Ok(false)))
+}
+
+/// False while nobody can tell what this file is, as in the middle of an update.
+pub fn is_settled(place: &str) -> bool {
+    const SETTLES: Duration = Duration::from_secs(10 * 60);
+    if !check::is_here(place) {
+        return true;
+    }
+    let changed = fs::File::open(place).and_then(|file| file.metadata()?.modified());
+    changed.map_or(false, |at| at.elapsed().map_or(false, |age| age > SETTLES))
 }
 
 /// Folders such as `C:\ProgramData`. Windows itself names them for everybody.
@@ -198,7 +321,9 @@ fn about(path: &str) -> Option<(Marks, String)> {
     let mut data = vec![0u32; size as usize / 4 + 1];
     let block = data.as_mut_ptr() as *mut c_void;
     unsafe { GetFileVersionInfoExW(FILE_VER_GET_NEUTRAL, &path, None, size, block) }.ok()?;
-    let ask = |what: &str| -> Option<&[u16]> {
+    let end = block as usize + size as usize;
+    // A text has its length in letters, the list of languages has it in bytes.
+    let ask = |what: &str, bytes: usize| -> Option<&[u16]> {
         let (mut at, mut length) = (std::ptr::null_mut(), 0);
         let there = unsafe {
             VerQueryValueW(block as *const c_void, &HSTRING::from(what), &mut at, &mut length)
@@ -206,12 +331,13 @@ fn about(path: &str) -> Option<(Marks, String)> {
         if !there.as_bool() || at.is_null() || length == 0 {
             return None;
         }
-        Some(unsafe { std::slice::from_raw_parts(at as *const u16, length as usize) })
+        // Some programs count wrong here. Nothing is read from behind the end.
+        let most = end.saturating_sub(at as usize) / 2;
+        let length = (length as usize / bytes).min(most);
+        Some(unsafe { std::slice::from_raw_parts(at as *const u16, length) })
     };
     let mut languages: Vec<String> = Vec::new();
-    // This length counts bytes, the one of a text counts letters.
-    if let Some(numbers) = ask(r"\VarFileInfo\Translation") {
-        let numbers = numbers.get(..numbers.len() / 2).unwrap_or_default();
+    if let Some(numbers) = ask(r"\VarFileInfo\Translation", 2) {
         for two in numbers.chunks_exact(2).take(8) {
             languages.push(format!("{:04x}{:04x}", two[0], two[1]));
         }
@@ -220,7 +346,7 @@ fn about(path: &str) -> Option<(Marks, String)> {
     languages.extend(["040904b0", "040904e4", "000004b0"].map(str::to_owned));
     let word = |name: &str| -> Option<String> {
         languages.iter().find_map(|language| {
-            let text = ask(&format!(r"\StringFileInfo\{language}\{name}"))?;
+            let text = ask(&format!(r"\StringFileInfo\{language}\{name}"), 1)?;
             let text = text.split(|c| *c == 0).next().unwrap_or_default();
             let text = String::from_utf16_lossy(text).trim().to_owned();
             (!text.is_empty()).then_some(text)
@@ -394,7 +520,8 @@ impl Eyes {
         if self.is_own(path) {
             return None;
         }
-        let there = fs::metadata(path).ok();
+        // Of a file on another computer only the name counts (see `is_here`).
+        let there = check::is_here(path).then(|| fs::metadata(path).ok()).flatten();
         let state = there
             .as_ref()
             .map_or((0, 0), |there| (there.file_size(), there.last_write_time()));
@@ -472,7 +599,7 @@ impl Eyes {
     /// Keeps a program that is in no list when somebody has started it from a place where
     /// downloads end up. What the signature says takes a while, and is found out elsewhere.
     fn note(&mut self, path: Option<String>, parent: u32, starter: Option<&str>) {
-        let Some(path) = path.filter(|path| !self.is_own(path)) else {
+        let Some(path) = path.filter(|path| check::is_here(path) && !self.is_own(path)) else {
             return;
         };
         let Some(place) = place_of(&path) else {
@@ -540,7 +667,10 @@ impl Eyes {
             return Some(known);
         }
         let path = full_path(programs.last()?);
-        if is_of_windows(&path) || !can_read(fs::metadata(&path).ok()?.file_attributes()) {
+        if is_of_windows(&path) || !check::is_here(&path) {
+            return None;
+        }
+        if !can_read(fs::metadata(&path).ok()?.file_attributes()) {
             return None;
         }
         let mut makers = about(&path).map_or(Vec::new(), |(marks, _)| marks.makers);
@@ -560,7 +690,7 @@ impl Eyes {
         }
         let mut found = Vec::new();
         for list in lists.into_iter().flatten() {
-            for name in list.enum_keys().flatten() {
+            for name in read::good(list.enum_keys()).take(MOST_LINES) {
                 let Ok(line) = list.open_subkey(&name) else {
                     continue;
                 };
@@ -598,7 +728,7 @@ impl Eyes {
             return Vec::new();
         };
         let mut found = Vec::new();
-        for name in all.enum_keys().flatten() {
+        for name in read::good(all.enum_keys()) {
             if let Ok(line) = all.open_subkey(&name) {
                 found.extend(self.service(name, &line));
             }
@@ -629,7 +759,8 @@ impl Eyes {
             services: vec![name.clone()],
             makers: Vec::new(),
         };
-        let (known, version, _) = self.behind(&marks, &programs)?;
+        // What is none of these tools comes along without a name.
+        let (known, version, _) = self.behind(&marks, &programs).unwrap_or_default();
         let auto = number(line, "Start") == Some(BY_ITSELF);
         Some(trace(known, version, place, What::Service { name, auto }))
     }
@@ -652,7 +783,7 @@ impl Eyes {
             let Ok(list) = root(everybody).open_subkey(list) else {
                 continue;
             };
-            for name in list.enum_values().flatten().map(|(name, _)| name) {
+            for name in names_in(&list) {
                 let programs = read::programs_in(&whole(&text(&list, &name)));
                 found.extend(self.start(everybody, &note, name.clone(), &name, &programs));
             }
@@ -668,7 +799,12 @@ impl Eyes {
             folders.push((false, folder, note.unwrap_or_default()));
         }
         for (everybody, folder, note) in folders {
-            for file in fs::read_dir(folder).into_iter().flatten().flatten() {
+            let all = read::good(fs::read_dir(folder).into_iter().flatten());
+            for file in all.take(MOST_LINES) {
+                // Links to other places do not count.
+                if !file.file_type().map_or(false, |kind| kind.is_file()) {
+                    continue;
+                }
                 let path = file.path();
                 let name = file.file_name().to_string_lossy().into_owned();
                 let is_shortcut = name.to_lowercase().ends_with(".lnk");
@@ -693,10 +829,7 @@ impl Eyes {
         programs: &[String],
     ) -> Option<Trace> {
         let (known, version, place) = self.by_command(title, programs)?;
-        let on = root(everybody)
-            .open_subkey(note)
-            .and_then(|notes| notes.get_raw_value(&name))
-            .map_or(true, |note| read::may_start(&note.bytes));
+        let on = note_of(everybody, note, &name).map_or(true, |note| read::may_start(&note));
         let what = What::Start {
             everybody,
             note: note.to_owned(),
@@ -706,6 +839,8 @@ impl Eyes {
         Some(trace(known, version, place, what))
     }
 
+    /// What a command stands for. None for this app, and without a name for something that is none of
+    /// these tools.
     fn by_command(&mut self, title: &str, programs: &[String]) -> Option<(Known, String, String)> {
         if programs.iter().any(|program| self.is_own(&full_path(program))) {
             return None;
@@ -715,7 +850,9 @@ impl Eyes {
             files: names_of(programs),
             ..Default::default()
         };
-        self.behind(&marks, programs)
+        let place = programs.last().map(|program| full_path(program)).unwrap_or_default();
+        let nothing = (Known::default(), String::new(), place);
+        Some(self.behind(&marks, programs).unwrap_or(nothing))
     }
 
     fn tasks(&mut self) -> Vec<Trace> {
@@ -724,15 +861,26 @@ impl Eyes {
         };
         let mut found = Vec::new();
         let mut folders = vec![(all.clone(), 0)];
+        let mut left = MOST_LINES;
         while let Some((folder, depth)) = folders.pop() {
-            for one in fs::read_dir(folder).into_iter().flatten().flatten() {
+            for one in read::good(fs::read_dir(folder).into_iter().flatten()) {
+                let Ok(kind) = one.file_type() else {
+                    continue;
+                };
                 let path = one.path();
-                if one.file_type().map_or(false, |kind| kind.is_dir()) {
+                if kind.is_dir() {
                     if depth < 8 {
                         folders.push((path, depth + 1));
                     }
                     continue;
                 }
+                if !kind.is_file() {
+                    continue;
+                }
+                if left == 0 {
+                    return found;
+                }
+                left -= 1;
                 let task = read::task_in(&read::text_of(&bytes_of(&path)));
                 let commands = task.commands.iter().map(|command| whole(command));
                 let programs: Vec<String> =
@@ -752,8 +900,8 @@ impl Eyes {
         found
     }
 
-    /// Everything through which these tools start: services, lines and folders for the start of
-    /// Windows, and planned tasks.
+    /// Everything through which programs start: services, lines and folders for the start of Windows,
+    /// and planned tasks. What is none of these tools comes along without a name.
     pub fn ways(&mut self) -> Vec<Trace> {
         let mut found = self.services();
         found.extend(self.starts());
@@ -767,7 +915,7 @@ impl Eyes {
         let mut left = MOST_FILES;
         let mut folders = places();
         while let Some((folder, depth)) = folders.pop() {
-            for one in fs::read_dir(folder).into_iter().flatten().flatten() {
+            for one in read::good(fs::read_dir(folder).into_iter().flatten()) {
                 if left == 0 || start.elapsed() > LONGEST {
                     return false;
                 }
@@ -810,10 +958,15 @@ pub fn root(everybody: bool) -> RegKey {
 }
 
 fn bytes_of(path: &Path) -> Vec<u8> {
-    match fs::metadata(path) {
-        Ok(there) if there.len() <= MOST_BYTES => fs::read(path).unwrap_or_default(),
-        _ => Vec::new(),
-    }
+    let all = || -> io::Result<Vec<u8>> {
+        let file = fs::File::open(path)?;
+        let mut bytes = Vec::new();
+        if file.metadata()?.len() <= MOST_BYTES {
+            file.take(MOST_BYTES).read_to_end(&mut bytes)?;
+        }
+        Ok(bytes)
+    };
+    all().unwrap_or_default()
 }
 
 /// False while the file itself is not on this computer. Reading it would fetch it from the cloud.
@@ -834,7 +987,7 @@ fn place_of(path: &str) -> Option<Place> {
 
 /// What a program is called that is in no list. None for a copy of this app.
 pub fn title_of(path: &str) -> Option<String> {
-    let (marks, _) = about(path).unwrap_or_default();
+    let (marks, _) = check::is_here(path).then(|| about(path)).flatten().unwrap_or_default();
     if list::is_this_app(&marks) {
         return None;
     }
@@ -995,7 +1148,7 @@ fn places() -> Vec<(PathBuf, u32)> {
 }
 
 fn folders_in(folder: &Path) -> impl Iterator<Item = PathBuf> {
-    let all = fs::read_dir(folder).into_iter().flatten().flatten();
+    let all = read::good(fs::read_dir(folder).into_iter().flatten());
     all.filter(|one| one.file_type().map_or(false, |kind| kind.is_dir()))
         .map(|one| one.path())
         .filter(|one| !is_called(one, LEFT_OUT))
@@ -1097,7 +1250,7 @@ pub fn windows_ways() -> BTreeMap<String, String> {
 fn has_quick_assist() -> bool {
     let apps = format!(r"SOFTWARE\{WINDOWS_NOW}\Appx\AppxAllUserStore\Applications");
     let as_app = machine().open_subkey(apps).map_or(false, |apps| {
-        let mut names = apps.enum_keys().flatten();
+        let mut names = read::good(apps.enum_keys());
         names.any(|name| name.starts_with("MicrosoftCorporationII.QuickAssist_"))
     });
     as_app || tools().map_or(false, |tools| tools.join(QUICK_ASSIST_FILE).exists())
@@ -1122,7 +1275,7 @@ pub fn everywhere(more: Vec<Added>) -> Look {
     step_back();
     let mut eyes = Eyes::new(more);
     let mut traces = eyes.installed();
-    traces.extend(eyes.ways());
+    traces.extend(eyes.ways().into_iter().filter(|way| !way.tool.is_empty()));
     let whole = eyes.files(&mut traces);
     Look {
         traces,

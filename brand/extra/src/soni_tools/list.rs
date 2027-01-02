@@ -50,7 +50,7 @@ pub struct Marks {
 }
 
 /// A program that was recognized.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Known {
     pub tool: String,
     pub name: String,
