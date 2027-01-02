@@ -107,19 +107,73 @@ pub fn at_home(text: &str, home: &str) -> String {
 /// whole line that started it.
 pub fn is_remover(name: &str, command: &str) -> bool {
     let name = name.to_lowercase();
-    // The last two are copies that some of them make of themselves.
-    if name.contains("unins") || ["un_a.exe", "au_.exe"].contains(&name.as_str()) {
+    // Many make a copy of themselves first, like Un_A.exe or Au_.exe.
+    let is_copy = (name.len() == 8 && name.starts_with("un_")) || (name.len() == 7 && name.ends_with("u_.exe"));
+    if is_copy || name.contains("unins") {
         return true;
     }
     command.split_whitespace().skip(1).any(|word| {
         let word = word.to_lowercase();
-        ["--uninstall", "--remove", "-uninstall", "/uninstall"].contains(&word.as_str())
-            // Also a copy of itself, with an odd name.
-            || word.starts_with("/secondphase=")
+        // With these words the copy learns where the first one is.
+        if word.starts_with("/secondphase=") || word.starts_with("_?=") {
+            return true;
+        }
+        // Also a helper that takes off only a part, like --remove-service.
+        let plain = word.trim_start_matches(['-', '/']);
+        plain.len() < word.len()
+            && ["uninstall", "unregister", "remove"].iter().any(|start| plain.starts_with(start))
     })
 }
 
-/// The programs in a shortcut. It has their paths as plain text, in one or in two bytes a letter.
+/// Where a shortcut points to, from the list in its front: the drive, then every folder, then the
+/// file. Windows writes nothing but this list when the shortcut is made before the program is there,
+/// as some installers do.
+fn target_of_shortcut(bytes: &[u8]) -> Option<String> {
+    let number = |bytes: &[u8], at: usize| -> Option<usize> {
+        Some(u16::from_le_bytes([*bytes.get(at)?, *bytes.get(at + 1)?]) as usize)
+    };
+    const HEAD: usize = 0x4c;
+    const HAS_LIST: u8 = 1;
+    if number(bytes, 0)? != HEAD || bytes.get(20)? & HAS_LIST == 0 {
+        return None;
+    }
+    let mut target = String::new();
+    let mut at = HEAD + 2;
+    while target.len() < MOST_LETTERS {
+        let size = number(bytes, at)?;
+        if size < 3 {
+            break;
+        }
+        let one = bytes.get(at..at + size)?;
+        at += size;
+        match one[2] & 0x70 {
+            0x20 => target = until_zero(one.get(3..)?),
+            0x30 => {
+                // Its whole name stands in a part of its own. The last number says where that is.
+                let whole = number(one, size - 2).and_then(|at| one.get(at..)).and_then(|part| {
+                    let is_it = part.get(4..8)? == [4, 0, 0xef, 0xbe];
+                    let name = is_it.then(|| number(part, 16)).flatten()?;
+                    let letters = part.get(name..)?.chunks_exact(2).map(|two| u16::from_le_bytes([two[0], two[1]]));
+                    let letters: Vec<u16> = letters.take_while(|letter| *letter != 0).collect();
+                    (!letters.is_empty()).then(|| String::from_utf16_lossy(&letters))
+                });
+                if !target.ends_with('\\') {
+                    target.push('\\');
+                }
+                target += &whole.unwrap_or_else(|| until_zero(one.get(14..).unwrap_or_default()));
+            }
+            _ => {}
+        }
+    }
+    start_of_path(&target).is_some().then_some(target)
+}
+
+fn until_zero(bytes: &[u8]) -> String {
+    let end = bytes.iter().position(|byte| *byte == 0).unwrap_or(bytes.len());
+    String::from_utf8_lossy(&bytes[..end]).into_owned()
+}
+
+/// The programs in a shortcut. Most have their paths as plain text, in one or in two bytes a letter.
 pub fn programs_in_shortcut(bytes: &[u8]) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     let mut paths = 0;
@@ -150,6 +204,12 @@ pub fn programs_in_shortcut(bytes: &[u8]) -> Vec<String> {
                     found.push(one);
                 }
             }
+        }
+    }
+    let target = target_of_shortcut(bytes).unwrap_or_default();
+    for one in programs_in(&target) {
+        if !found.iter().any(|known| known.eq_ignore_ascii_case(&one)) {
+            found.push(one);
         }
     }
     found
@@ -320,7 +380,12 @@ mod tests {
             ("AnyDesk.exe", r"AnyDesk.exe --silent --Remove"),
             ("uninstall.exe", ""),
             ("unins000.exe", r#""C:\Program Files\x\unins000.exe" /SILENT"#),
-            ("Un_A.exe", r"C:\Temp\~nsuA.tmp\Un_A.exe"),
+            ("Un_B.exe", ""),
+            ("Bu_.exe", ""),
+            ("a.exe", r#""C:\Temp\~nsuA.tmp\a.exe" /S _?=C:\Program Files\x"#),
+            ("tvnserver.exe", r#""C:\Program Files\TightVNC\tvnserver.exe" -remove -silent"#),
+            ("a.exe", "a.exe --uninstall-service"),
+            ("a.exe", "a.exe /UnRegister"),
             ("_iu14D2N.tmp", r#""C:\Temp\_iu14D2N.tmp" /SECONDPHASE="C:\x\unins000.exe" /SILENT"#),
         ] {
             assert!(is_remover(name, command), "{name} {command}");
@@ -330,6 +395,9 @@ mod tests {
             ("AnyDesk.exe", "--uninstall"),
             ("AnyDesk.exe", ""),
             ("TeamViewer.exe", r"C:\remove\TeamViewer.exe"),
+            ("a.exe", "a.exe remove --no-remove -- /"),
+            ("run_.exe", ""),
+            ("menu_.exe", ""),
         ] {
             assert!(!is_remover(name, command), "{name} {command}");
         }
@@ -373,6 +441,72 @@ mod tests {
         for odd in [&b""[..], b"C", b"C:", b"C:\\", b"C\0:\0\\", b"C:\\x.exe", &[0xff; 300]] {
             assert!(programs_in_shortcut(odd).len() <= 1);
         }
+    }
+
+    /// A shortcut that was made before its program was there. Each name comes in short and whole.
+    fn early_shortcut(drive: &str, names: &[(&str, &str)]) -> Vec<u8> {
+        let mut bytes = vec![0; 78];
+        (bytes[0], bytes[20]) = (0x4c, 0xa1);
+        // First the computer itself.
+        bytes.extend([20, 0, 0x1f, 0x50]);
+        bytes.extend([0xe0; 16]);
+        let mut one = vec![25, 0, 0x2f];
+        one.extend(drive.bytes());
+        one.resize(25, 0);
+        bytes.extend(one);
+        for (short, name) in names {
+            let mut one = vec![0, 0, if name.ends_with(".exe") { 0x32 } else { 0x31 }];
+            one.resize(14, 0);
+            one.extend(short.bytes());
+            one.extend([0, 0]);
+            let at = one.len() as u8;
+            if !name.is_empty() {
+                one.extend([76, 0, 9, 0, 4, 0, 0xef, 0xbe, 0, 0, 0, 0, 0, 0, 0, 0, 46, 0]);
+                one.resize(at as usize + 46, 0);
+                one.extend(wide(name));
+                one.extend([0, 0]);
+            }
+            one.extend([at, 0]);
+            one[0] = one.len() as u8;
+            bytes.extend(one);
+        }
+        bytes.extend([0, 0, 6, 0]);
+        bytes.extend(wide("--tray"));
+        bytes
+    }
+
+    #[test]
+    fn soni_tools_read_an_early_shortcut() {
+        let names = [("PROGRA~1", "Program Files"), ("RustDesk", "RustDesk"), ("RUSTDE~1.EXE", "RustDesk.exe")];
+        let whole = early_shortcut("C:\\", &names);
+        assert_eq!(programs_in_shortcut(&whole), vec![r"C:\Program Files\RustDesk\RustDesk.exe"]);
+        let whole_é = early_shortcut("d:\\", &[("X~1", "é к"), ("A~1.EXE", "ü.exe")]);
+        assert_eq!(programs_in_shortcut(&whole_é), vec![r"d:\é к\ü.exe"]);
+        // Only with the short names.
+        let short = early_shortcut("C:\\", &[("Tools", ""), ("a.exe", "")]);
+        assert_eq!(programs_in_shortcut(&short), vec![r"C:\Tools\a.exe"]);
+        // Together with the same path as text.
+        let mut both = whole.clone();
+        both.extend(b"\0C:\\Program Files\\RustDesk\\rustdesk.exe\0");
+        assert_eq!(programs_in_shortcut(&both), vec![r"C:\Program Files\RustDesk\rustdesk.exe"]);
+        // A folder, no drive, no list, and everything that is broken somewhere.
+        assert!(programs_in_shortcut(&early_shortcut("C:\\", &names[..2])).is_empty());
+        assert!(programs_in_shortcut(&early_shortcut("", &names)).is_empty());
+        let mut none = whole.clone();
+        none[20] = 0xa0;
+        assert!(programs_in_shortcut(&none).is_empty());
+        for end in 0..whole.len() {
+            assert!(programs_in_shortcut(&whole[..end]).len() <= 1);
+        }
+        for at in 0..whole.len() {
+            for value in [0, 1, 2, 3, 0x2f, 0x31, 0x7f, 0xff] {
+                let mut odd = whole.clone();
+                odd[at] = value;
+                assert!(programs_in_shortcut(&odd).len() <= 2);
+            }
+        }
+        let many = early_shortcut("C:\\", &[("a", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"); 2000]);
+        assert!(programs_in_shortcut(&many).is_empty());
     }
 
     const TASK: &str = r#"<?xml version="1.0" encoding="UTF-16"?>

@@ -177,6 +177,7 @@ if ($Part -eq 'tools') {
   Test-Until 'the shortcuts are noted as off' 5 { (Get-Note HKLM StartupFolder AnyDesk.lnk) -eq 3 -and (Get-Note HKCU StartupFolder Meeting.lnk) -eq 3 }
   Test-Until 'the planned task is off' 5 { (Get-Morning) -eq 'Disabled' }
   Test-Until 'the report says that it worked' 30 { $o = (Get-Told).off; $o.anydesk -eq 'done' -and $o.teamviewer -eq 'done' -and $o.tightvnc -eq 'done' }
+  Test-Until 'and that none of them starts by itself any more' 5 { $f = @('anydesk', 'teamviewer', 'tightvnc' | ForEach-Object { Get-Find $_ }); $f.Count -eq 3 -and -not ($f | Where-Object auto) }
   Test-Until 'nobody hears about the first time' 1 { -not (Get-Events) }
   Test-Until 'nothing else was touched' 1 { (Get-Start SomeTool) -eq '2' -and (Get-Start SoniDesktop) -eq '2' -and (Test-On Harmless.exe) -and (Test-On Acme.exe) -and -not (Get-Note HKLM Run Tool) -and -not (Get-Note HKLM Run SoniDesktop) }
   Save-Screen 'off'; Show-Report
