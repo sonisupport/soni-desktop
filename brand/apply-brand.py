@@ -248,7 +248,9 @@ def specials(cfg):
         ('Cargo.toml', 'ProductName = "OldName"', f'ProductName = "{NAME}"', 1),
         ('Cargo.toml', 'All rights reserved."', f'All rights reserved. Modified by {MAKER}, 2026."', 1),
         ('libs/portable/Cargo.toml', '"OldName Remote Desktop"', f'"{NAME}"', 2),
-        ('libs/portable/Cargo.toml', 'ProductName = "OldName"', f'ProductName = "{NAME}"', 1),
+        # Without its maker, the installer counts as a program of nobody.
+        ('libs/portable/Cargo.toml', 'ProductName = "OldName"',
+         f'CompanyName = "{MAKER}"\nProductName = "{NAME}"', 1),
         ('libs/portable/Cargo.toml', 'All rights reserved."',
          f'All rights reserved. Modified by {MAKER}, 2026."', 1),
         # The installer finds its files by this name. It has 8 letters upstream and more here.
